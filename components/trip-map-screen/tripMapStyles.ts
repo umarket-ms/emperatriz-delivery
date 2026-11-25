@@ -126,32 +126,11 @@ export const styles = StyleSheet.create({
   courierMarkerText: {
     fontSize: 20,
   },
-  controlsContainer: {
+  stepperContainer: {
     position: "absolute",
     bottom: 150,
-    left: 20,
-    right: 20,
-  },
-  controlButton: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    alignItems: "center",
-    boxShadow: '0px 2px 4px rgba(17,24,39,0.3)',
-  },
-  startButton: {
-    backgroundColor: CustomColors.success,
-  },
-  inProgressButton: {
-    backgroundColor: CustomColors.warning,
-  },
-  stopButton: {
-    backgroundColor: CustomColors.error,
-  },
-  controlButtonText: {
-    color: CustomColors.textLight,
-    fontSize: 16,
-    fontWeight: "bold",
+    left: 12,
+    right: 12,
   },
   // Ítems de la columna desplegable del FabMenu. Van en flujo (no absolutos)
   // porque el propio FabMenu se ancla en la esquina superior derecha.

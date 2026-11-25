@@ -21,7 +21,7 @@ import { useGpsTracking } from "@/components/trip-map-screen/hooks/useGpsTrackin
 import { useSimulation } from "@/components/trip-map-screen/hooks/useSimulation";
 import { useTripRouteSync } from "@/components/trip-map-screen/hooks/useTripRouteSync";
 import TripMapView from "@/components/trip-map-screen/components/TripMapView";
-import MapControls from "@/components/trip-map-screen/components/MapControls";
+import TripPhaseStepper from "@/components/trip-map-screen/components/TripPhaseStepper";
 import SimulationControls from "@/components/trip-map-screen/components/SimulationControls";
 import ManualLocationControls from "@/components/trip-map-screen/components/ManualLocationControls";
 import CenterLocationButton from "@/components/trip-map-screen/components/CenterLocationButton";
@@ -507,9 +507,13 @@ export default function TripMapScreen() {
           )}
         </FabMenu>
 
-        <View style={styles.controlsContainer}>
-          <MapControls
+        <View style={styles.stepperContainer}>
+          <TripPhaseStepper
+            currentGroupType={currentGroup?.type}
             currentGroupStatus={currentGroupStatus}
+            isTraveling={isTraveling}
+            currentTargetGroupIndex={progression.currentTargetGroupIndex}
+            totalGroups={groupedWaypoints.length}
             hasAssignments={hasAssignments}
             isDisabled={!currentGroup || !hasAssignments}
             onPress={() => currentGroup && handleProgressGroup(currentGroup.deliveries)}
