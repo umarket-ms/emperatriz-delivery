@@ -31,6 +31,7 @@ import TripMapLoadingState from "@/components/trip-map-screen/components/TripMap
 import TripMapErrorState from "@/components/trip-map-screen/components/TripMapErrorState";
 import ScheduledDeliveriesPanel from "@/components/trip-map-screen/components/ScheduledDeliveriesPanel";
 import { useScheduledDeliveries } from "@/components/trip-map-screen/hooks/useScheduledDeliveries";
+import { refreshDeliveriesAndRoute } from "@/components/trip-map-screen/hooks/refreshDeliveriesAndRoute";
 import ElementsBottomSheet from "@/components/ElementsBottomSheet";
 import type { ElementsBottomSheetMethods } from "@/components/ElementsBottomSheet";
 import { Ionicons } from "@expo/vector-icons";
@@ -48,7 +49,7 @@ export default function TripMapScreen() {
     setTripDeliveries,
   } = useRouteContext();
 
-  const { allDeliveries } = useDelivery();
+  const { allDeliveries, fetchDeliveries } = useDelivery();
 
   // ===== Picture-in-Picture (ventana flotante al minimizar) =====
   const { isInPipMode, isPipAvailable, minimizeToPip, setAutoEnterEnabled } = usePip();
@@ -149,20 +150,22 @@ export default function TripMapScreen() {
   const [remainingDuration, setRemainingDuration] = useState<number>(0);
 
   // ===== Refresh ruta optimizada (red de seguridad contra errores) =====
-  const handleRefreshRoute = useCallback(() => {
-    if (allDeliveries && allDeliveries.length > 0 && currentPosition) {
-      startRoutes(allDeliveries, currentPosition).catch((err: any) => {
-        const message = err?.message ?? "Error desconocido al actualizar la ruta";
-        console.log("[TripMapScreen] startRoutes failed:", message);
-        Alert.alert("No se pudo actualizar la ruta", message);
+  const handleRefreshRoute = useCallback(async () => {
+    try {
+      await refreshDeliveriesAndRoute({
+        currentPosition,
+        fetchDeliveries,
+        startRoutes,
+        // El fetch actualiza DeliveryContext; evitamos que el efecto de
+        // auto-arranque vuelva a calcular la misma ruta justo después.
+        onBeforeFetch: () => { hasAutoStartedRef.current = true; },
       });
-    } else if (currentPosition) {
-      recalculateRoutesViaBackend(currentPosition).catch((err: any) => {
-        console.log("[TripMapScreen] recalculateRoutesViaBackend failed:", err);
-        Alert.alert("No se pudo actualizar la ruta", "Intenta de nuevo en unos segundos.");
-      });
+    } catch (err: any) {
+      const message = err?.message ?? "Error desconocido al actualizar la ruta";
+      console.log("[TripMapScreen] startRoutes failed:", message);
+      Alert.alert("No se pudo actualizar la ruta", message);
     }
-  }, [allDeliveries, currentPosition, startRoutes, recalculateRoutesViaBackend]);
+  }, [currentPosition, fetchDeliveries, startRoutes]);
 
   // ----- Refs for stale closures -----
   const recalculateRef = useRef(recalculateRoutesViaBackend);
@@ -582,8 +585,10 @@ export default function TripMapScreen() {
 const fabStyles = StyleSheet.create({
   fab: {
     position: "absolute",
-    bottom: 220,
-    right: 20,
+    // Justo debajo del botón de wifi (top 16 + 46 de alto + 8 de separación),
+    // alineado con su centro horizontal (wifi left 16 + 46/2 - 56/2 = 11).
+    top: 70,
+    left: 11,
     width: 56,
     height: 56,
     borderRadius: 28,
