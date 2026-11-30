@@ -14,7 +14,10 @@ export type ProgressionAction =
   | { type: "RESET"; startIndex?: number }
   | { type: "SET_TARGET_INDEX"; index: number }
   | { type: "ADD_COMPLETED_IDS"; ids: string[] }
-  | { type: "SET_STATUS_OVERRIDES"; updater: (prev: Map<string, string>) => Map<string, string> };
+  | { type: "SET_STATUS_OVERRIDES"; updater: (prev: Map<string, string>) => Map<string, string> }
+  /** Cierra un grupo y avanza al siguiente en UN solo dispatch: evita que un
+   * setState posterior con un índice viejo sobreescriba el avance. */
+  | { type: "COMPLETE_GROUP"; ids: string[]; newStatus: string; nextIndex: number };
 
 export function progressionReducer(
   state: ProgressionState,
@@ -36,6 +39,19 @@ export function progressionReducer(
     }
     case "SET_STATUS_OVERRIDES":
       return { ...state, deliveryStatusOverrides: action.updater(state.deliveryStatusOverrides) };
+    case "COMPLETE_GROUP": {
+      const completed = new Set(state.completedDeliveryIds);
+      const overrides = new Map(state.deliveryStatusOverrides);
+      action.ids.forEach((id) => {
+        completed.add(id);
+        overrides.set(id, action.newStatus);
+      });
+      return {
+        currentTargetGroupIndex: action.nextIndex,
+        completedDeliveryIds: completed,
+        deliveryStatusOverrides: overrides,
+      };
+    }
   }
 }
 
@@ -149,31 +165,27 @@ export function useGroupProgressHandlers({
       return;
     }
 
-    dispatch({
-      type: "SET_STATUS_OVERRIDES",
-      updater: (prev) => {
-        const next = new Map(prev);
-        ids.forEach((id) => next.set(id, newStatus));
-        return next;
-      },
-    });
-
-    if (newStatus === IDeliveryStatus.IN_PROGRESS) {
-      console.log("[TripMapScreen] Iniciando viaje (estado: EN PROGRESO)");
-      setIsTraveling(true);
-    }
-
+    const changedIds = new Set(ids);
     const terminalStatuses: string[] = [
       IDeliveryStatus.DELIVERED,
       IDeliveryStatus.CANCELLED,
       IDeliveryStatus.RETURNED,
       IDeliveryStatus.SCHEDULED,
     ];
+    const isTerminal = terminalStatuses.includes(newStatus);
+    const isStarting = newStatus === IDeliveryStatus.IN_PROGRESS;
+
+    // El estado recién escrito manda aunque la API haya respondido con datos
+    // aún no refrescados: así la fila terminada NO vuelve a entrar en la ruta.
+    const statusOf = (d: DeliveryItemAdapter): string | null | undefined =>
+      changedIds.has(d.id)
+        ? newStatus
+        : (deliveryStatusOverrides.get(d.id) ?? d.deliveryStatus?.title);
 
     const filteredDeliveries = freshDeliveries.filter(
       (d) => {
         if (!d) return false;
-        const status = deliveryStatusOverrides.get(d.id) ?? d.deliveryStatus?.title;
+        const status = statusOf(d);
         if (status && terminalStatuses.includes(status)) return false;
         const isDelivery = d.type === 'DELIVERY';
         const lat = isDelivery ? d.destinyNominatimLat : d.originNominatimLat;
@@ -187,23 +199,28 @@ export function useGroupProgressHandlers({
     }
     setTripDeliveries(filteredDeliveries);
 
+    // El tracking es por envío, no global: al cerrar uno se apaga y al iniciar
+    // el siguiente se enciende. Antes se quedaba encendido/apagado del anterior
+    // y el stepper derivaba una fase terminal equivocada.
+    setIsTraveling(isStarting);
+
+    if (!isTerminal) return;
+
+    // Si quedan envíos vigentes en el MISMO grupo (punto con varias paradas),
+    // no avanzamos de grupo. Solo avanzamos cuando el grupo está cerrado.
+    const currentGroup = groupedWaypoints[currentTargetGroupIndex];
+    const hasPendingInGroup = currentGroup?.deliveries?.some(
+      (d) => d && !changedIds.has(d.id) &&
+        !terminalStatuses.includes(statusOf(d) ?? ""),
+    );
+    const nextIndex = hasPendingInGroup
+      ? currentTargetGroupIndex
+      : currentTargetGroupIndex + 1;
+
+    dispatch({ type: "COMPLETE_GROUP", ids, newStatus, nextIndex });
+
     if (filteredDeliveries.length === 0) {
       console.log("[TripMapScreen] No quedan entregas activas, mostrando mapa vacío");
-      return;
-    }
-
-    if (!terminalStatuses.includes(newStatus)) return;
-
-    dispatch({ type: "ADD_COMPLETED_IDS", ids });
-
-    const currentGroup = groupedWaypoints[currentTargetGroupIndex];
-    if (
-      currentGroup?.deliveries?.every(
-        (d) => d && d.id,
-      ) &&
-      currentTargetGroupIndex < groupedWaypoints.length - 1
-    ) {
-      setTimeout(() => dispatch({ type: "SET_TARGET_INDEX", index: currentTargetGroupIndex + 1 }), 0);
     }
   }, [dispatch, setIsTraveling, setTripDeliveries, groupedWaypoints, currentTargetGroupIndex, deliveryStatusOverrides]);
 

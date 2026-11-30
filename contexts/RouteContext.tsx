@@ -67,28 +67,20 @@ function prepareRouteData(allDeliveries: DeliveryItemAdapter[]) {
 }
 
 /**
- * Red de seguridad: valida que la respuesta del backend de ruta optimizada
- * contenga los campos mínimos (geometry, waypoints) antes de acceder a sus
- * propiedades. Evita el TypeError "Cannot read property 'geometry' of null"
- * cuando el backend devuelve una respuesta vacía o incompleta.
+ * Normaliza la respuesta del backend sin tirar la pantalla cuando falta la
+ * geometría (p. ej. fallback de OR-Tools): los waypoints siguen siendo válidos
+ * y son suficientes para mostrar assignments y el stepper. Si el backend no
+ * devuelve waypoints se usan las entregas pendientes ya calculadas.
  */
-function buildTripDataFromBackend(optimizedRoute: any): OsrmTripResult {
-  if (!optimizedRoute || typeof optimizedRoute !== 'object') {
-    throw new Error('El backend no devolvió una ruta optimizada válida (respuesta vacía). Intenta de nuevo.');
-  }
-  if (
-    !optimizedRoute.geometry ||
-    !Array.isArray(optimizedRoute.geometry.coordinates) ||
-    optimizedRoute.geometry.coordinates.length === 0
-  ) {
-    throw new Error('La ruta optimizada no incluye geometría válida. Intenta de nuevo.');
-  }
-  if (!Array.isArray(optimizedRoute.waypoints) || optimizedRoute.waypoints.length === 0) {
-    throw new Error('La ruta optimizada no incluye puntos de entrega (waypoints).');
-  }
-
-  const validWaypoints = optimizedRoute.waypoints.filter(
-    (wp: any) =>
+function buildTripDataFromBackend(
+  optimizedRoute: any,
+  fallbackDeliveries: DeliveryItemAdapter[] = [],
+): OsrmTripResult | null {
+  const rawWaypoints: any[] = Array.isArray(optimizedRoute?.waypoints)
+    ? optimizedRoute.waypoints
+    : [];
+  const validWaypoints = rawWaypoints.filter(
+    (wp) =>
       wp?.location &&
       typeof wp.location.lat === 'number' &&
       typeof wp.location.lng === 'number' &&
@@ -96,29 +88,55 @@ function buildTripDataFromBackend(optimizedRoute: any): OsrmTripResult {
       Number.isFinite(wp.location.lng),
   );
 
-  if (validWaypoints.length === 0) {
-    throw new Error('Los puntos de la ruta optimizada no tienen coordenadas válidas.');
+  let waypoints: any[] = validWaypoints.map((wp, index) => ({
+    waypoint_index: index,
+    trips_index: 0,
+    location: [wp.location.lng, wp.location.lat],
+    name: wp.address,
+    distance: 0,
+    hint: '',
+    assignmentId: wp.assignmentId,
+  }));
+
+  if (waypoints.length === 0 && fallbackDeliveries.length > 0) {
+    waypoints = fallbackDeliveries.map((delivery, index) => {
+      const isDelivery = delivery.type === 'DELIVERY';
+      const lat = isDelivery ? delivery.destinyNominatimLat : delivery.originNominatimLat;
+      const lng = isDelivery ? delivery.destinyNominatimLng : delivery.originNominatimLng;
+      return {
+        waypoint_index: index,
+        trips_index: 0,
+        location: [lng, lat],
+        name: delivery.deliveryAddress ?? '',
+        distance: 0,
+        hint: '',
+        assignmentId: Number(delivery.id),
+      };
+    });
   }
+
+  if (waypoints.length === 0) return null;
+
+  // Sin geometría => línea vacía: el mapa no dibuja la ruta pero el resto de
+  // la pantalla (lista de entregas y fases) sigue funcionando.
+  const geometry =
+    optimizedRoute?.geometry &&
+    Array.isArray(optimizedRoute.geometry.coordinates) &&
+    optimizedRoute.geometry.coordinates.length > 0
+      ? optimizedRoute.geometry
+      : { type: 'LineString', coordinates: [] };
 
   return {
     code: 'Ok',
     trips: [{
-      geometry: optimizedRoute.geometry,
-      distance: optimizedRoute.totalDistance ?? 0,
-      duration: optimizedRoute.totalDuration ?? 0,
+      geometry,
+      distance: optimizedRoute?.totalDistance ?? 0,
+      duration: optimizedRoute?.totalDuration ?? 0,
       legs: [],
       weight_name: 'routability',
-      weight: optimizedRoute.totalDuration ?? 0,
+      weight: optimizedRoute?.totalDuration ?? 0,
     }],
-    waypoints: validWaypoints.map((wp: any, index: number) => ({
-      waypoint_index: index,
-      trips_index: 0,
-      location: [wp.location.lng, wp.location.lat],
-      name: wp.address,
-      distance: 0,
-      hint: '',
-      assignmentId: wp.assignmentId,
-    })),
+    waypoints,
   };
 }
 
@@ -205,7 +223,12 @@ export const RouteProvider: React.FC<RouteProviderProps> = ({ children }) => {
       // El backend ya calculó con OSRM, solo necesitamos mostrar el resultado.
       // buildTripDataFromBackend valida la respuesta antes de acceder a .geometry
       // (red de seguridad contra respuestas null/incompletas del backend).
-      const tripDataFromBackend = buildTripDataFromBackend(optimizedRoute);
+      const tripDataFromBackend = buildTripDataFromBackend(optimizedRoute, pendingDeliveries);
+      if (!tripDataFromBackend) {
+        console.warn('[RouteContext] El backend no devolvió waypoints y no hay entregas pendientes');
+        setTripData(null);
+        return;
+      }
 
       setTripData(tripDataFromBackend);
       // Navegación eliminada: Ruta es ahora la pantalla principal
@@ -290,8 +313,12 @@ export const RouteProvider: React.FC<RouteProviderProps> = ({ children }) => {
       }
       setTripDeliveries(routeData.pendingDeliveries);
 
-      // Red de seguridad: buildTripDataFromBackend valida la respuesta del backend
-      const tripDataFromBackend = buildTripDataFromBackend(optimizedRoute);
+      const tripDataFromBackend = buildTripDataFromBackend(optimizedRoute, routeData.pendingDeliveries);
+      if (!tripDataFromBackend) {
+        console.warn('[RouteContext] Sin waypoints tras recalcular');
+        setTripData(null);
+        return;
+      }
 
       setTripData(tripDataFromBackend);
       console.log('[RouteContext] ✅ Ruta recalculada correctamente via backend');

@@ -562,7 +562,9 @@ export default function TripMapScreen() {
 
         {groupStatusModalParams && (
           <GroupStatusUpdateModal
-            key={groupStatusModalParams.currentStatus}
+            // Remontar por grupo (no solo por estado): si dos grupos tienen el
+            // mismo estado, el modal debe arrancar limpio (nota, foto, código).
+            key={`${groupStatusModalParams.ids.join("-")}:${groupStatusModalParams.currentStatus}`}
             visible={groupStatusModalVisible}
             onClose={() => setGroupStatusModalVisible(false)}
             onSuccess={(newStatus: string, freshDeliveries: DeliveryItemAdapter[]) =>

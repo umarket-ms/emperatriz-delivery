@@ -85,6 +85,17 @@ export default function GroupStatusUpdateModal({
 
   const isPickupType = assignmentType === AssignmentType.PICKUP;
 
+  // El backend usa `entregado` como estado terminal tanto para entregas como
+  // para recogidas. En una recogida se muestra «Recoger» para que el modal no
+  // diga «Entregado» de forma engañosa; el valor enviado no se toca.
+  const getStatusLabel = useCallback(
+    (title: string) =>
+      isPickupType && title === IDeliveryStatus.DELIVERED
+        ? "Recoger"
+        : Capitalize(title),
+    [isPickupType],
+  );
+
   const [selectedStatus, setSelectedStatusRaw] = useState<string | null>(null);
   const { availableStatuses, loadingStatuses } = useStatusData(currentStatus);
   const [loading, setLoading] = useState<boolean>(false);
@@ -402,6 +413,7 @@ export default function GroupStatusUpdateModal({
               onSelectStatus={handleSelectStatus}
               loadingStatuses={loadingStatuses}
               styles={styles}
+              getStatusLabel={getStatusLabel}
             />
 
             {isScheduled && (

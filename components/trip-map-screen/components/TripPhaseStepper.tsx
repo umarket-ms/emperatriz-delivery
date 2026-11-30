@@ -1,10 +1,10 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
-import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { CustomColors } from "@/constants/CustomColors";
 import { AssignmentType } from "@/utils/enum";
 import AnimatedStepButton from "./AnimatedStepButton";
 import {
+  getPhaseLabel,
   isPhaseActionable,
   resolveActivePhaseIndex,
   TRIP_PHASES,
@@ -12,7 +12,6 @@ import {
 } from "../utils/tripPhases";
 
 const CIRCLE_SIZE = 40;
-const FLAG_COLOR = "#F16F63";
 
 interface TripPhaseStepperProps {
   currentGroupType?: AssignmentType | null;
@@ -27,12 +26,9 @@ interface TripPhaseStepperProps {
 }
 
 /**
- * Barra de fases del viaje. Los pasos pendientes se ven como círculos
- * numerados; el activo se expande y muestra la etiqueta de la fase, y la meta
- * se representa con una bandera de ajedrez que se revela al finalizar.
- *
- * La fase activa se deriva del estado existente del viaje (índice de grupo,
- * estado del grupo y tracking GPS), así que no hay estado nuevo que sincronizar.
+ * Tres fases por grupo: Recoger → En camino → Finalizar. La activa se deriva
+ * del estado del grupo actual, no del GPS, para que al pasar al siguiente
+ * assignment el botón vuelva a estar disponible.
  */
 const TripPhaseStepper: React.FC<TripPhaseStepperProps> = React.memo(
   ({
@@ -61,53 +57,26 @@ const TripPhaseStepper: React.FC<TripPhaseStepperProps> = React.memo(
         style={[styles.statusBar, !hasAssignments && styles.fadedBar]}
         accessibilityLabel="Progreso del viaje"
       >
-        {TRIP_PHASES.slice(0, -1).map((phase, index) => {
+        {TRIP_PHASES.map((phase, index) => {
           const isActive = index === activePhaseIndex;
+          const label = getPhaseLabel(index, currentGroupType);
           const canPress = isActive && actionable;
 
           return (
             <AnimatedStepButton
               key={phase.id}
-              label={isActive ? phase.label : String(phase.step)}
+              label={isActive ? label : String(phase.step)}
               variant={isActive ? "active" : "circle"}
               style={isActive ? styles.activeButton : styles.circleButton}
               textStyle={isActive ? styles.activeText : styles.circleText}
               onPress={canPress ? onPress : undefined}
               disable={!canPress}
               accessibilityLabel={
-                isActive ? phase.label : `Paso ${phase.step}: ${phase.label}`
+                isActive ? label : `Paso ${phase.step}: ${label}`
               }
             />
           );
         })}
-
-        {activePhaseIndex === 5 ? (
-          <AnimatedStepButton
-            label="Meta"
-            variant="final"
-            initialVariant="active"
-            style={styles.finalButton}
-            textStyle={styles.activeText}
-            icon={
-              <MaterialCommunityIcons
-                name="flag-checkered"
-                size={14}
-                color={CustomColors.textLight}
-              />
-            }
-            onPress={undefined}
-            disable
-            accessibilityLabel="Meta: viaje finalizado"
-          />
-        ) : (
-          <View style={styles.flagBadge} accessibilityLabel="Meta del viaje">
-            <MaterialCommunityIcons
-              name="flag-checkered"
-              size={18}
-              color={CustomColors.textLight}
-            />
-          </View>
-        )}
       </View>
     );
   },
@@ -134,8 +103,11 @@ const styles = StyleSheet.create({
   fadedBar: {
     opacity: 0.5,
   },
+  // Los tres pasos comparten el mismo ancho: flex:1 + minWidth:0 evita que
+  // el botón activo (con etiqueta larga) se coma el espacio de los demás.
   circleButton: {
-    width: CIRCLE_SIZE,
+    flex: 1,
+    minWidth: 0,
     height: CIRCLE_SIZE,
     borderRadius: CIRCLE_SIZE / 2,
     alignItems: "center",
@@ -143,25 +115,9 @@ const styles = StyleSheet.create({
   },
   activeButton: {
     flex: 1,
-    height: CIRCLE_SIZE,
-    paddingHorizontal: 12,
-    borderRadius: 30,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  finalButton: {
-    flex: 1,
-    height: CIRCLE_SIZE,
-    paddingHorizontal: 12,
-    borderRadius: 30,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  flagBadge: {
-    width: CIRCLE_SIZE,
+    minWidth: 0,
     height: CIRCLE_SIZE,
     borderRadius: CIRCLE_SIZE / 2,
-    backgroundColor: FLAG_COLOR,
     alignItems: "center",
     justifyContent: "center",
   },

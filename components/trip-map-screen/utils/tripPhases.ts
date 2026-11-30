@@ -2,17 +2,11 @@ import { IDeliveryStatus } from "@/interfaces/delivery/deliveryStatus";
 import { AssignmentType } from "@/utils/enum";
 
 /**
- * Fases del viaje, inspiradas en el stepper de driver-app pero adaptadas a la
- * recogida y entrega de paquetes. Los pasos 1-2 describen la recogida, los
- * pasos 3-5 la entrega y el paso 6 es la meta (fin del viaje).
+ * Tres fases por assignment: recoger, ir al destino y cerrar. No hay "Llegué"
+ * independiente (el GPS ya indica la llegada en el panel de ruta) ni fase
+ * "Meta": al terminar el último grupo simplemente no queda ninguna fase activa.
  */
-export type TripPhaseId =
-  | "GO_PICKUP"
-  | "PICKED_UP"
-  | "EN_ROUTE"
-  | "ARRIVED"
-  | "DELIVERED"
-  | "META";
+export type TripPhaseId = "PICKUP" | "EN_ROUTE" | "FINISH";
 
 export interface TripPhase {
   id: TripPhaseId;
@@ -21,13 +15,22 @@ export interface TripPhase {
 }
 
 export const TRIP_PHASES: readonly TripPhase[] = [
-  { id: "GO_PICKUP", step: 1, label: "Ir a recoger" },
-  { id: "PICKED_UP", step: 2, label: "Recogido" },
-  { id: "EN_ROUTE", step: 3, label: "En camino" },
-  { id: "ARRIVED", step: 4, label: "Llegué" },
-  { id: "DELIVERED", step: 5, label: "Entregado" },
-  { id: "META", step: 6, label: "Meta" },
+  { id: "PICKUP", step: 1, label: "Iniciar" },
+  { id: "EN_ROUTE", step: 2, label: "En camino" },
+  { id: "FINISH", step: 3, label: "Finalizar" },
 ];
+
+/** Cada fase se nombra según el tipo de envío: una entrega nunca debe decir
+ * "Recoger" en la fase inicial. */
+export function getPhaseLabel(
+  phaseIndex: number,
+  assignmentType?: AssignmentType | null,
+): string {
+  const isPickup = assignmentType === AssignmentType.PICKUP;
+  if (phaseIndex === 0) return isPickup ? "Recoger" : "Entregar";
+  if (phaseIndex === 2) return isPickup ? "Recoger" : "Entregado";
+  return TRIP_PHASES[phaseIndex]?.label ?? "";
+}
 
 /** Estados que cierran un grupo y hacen avanzar `currentTargetGroupIndex`. */
 const TERMINAL_STATUSES: readonly string[] = [
@@ -44,56 +47,39 @@ export function isTerminalStatus(status?: string | null): boolean {
 export interface ActivePhaseInput {
   assignmentType?: AssignmentType | null;
   status?: string | null;
-  isTraveling: boolean;
+  isTraveling?: boolean; // se ignora: no debe bloquear el stepper entre grupos
   currentTargetGroupIndex: number;
   totalGroups: number;
 }
 
 /**
- * Deriva la fase activa a partir del estado existente del viaje. No introduce
- * estado nuevo: el backend sigue siendo la fuente de verdad, por lo que un
- * cambio de estado externo (SSE, otra sesión) se refleja automáticamente.
+ * Deriva la fase activa SOLO del estado del grupo actual, nunca del tracking
+ * GPS global: `isTraveling` se apaga al llegar al destino del envío anterior y
+ * hacía que el siguiente envío "en progreso" cayera en la fase terminal.
  *
- * Devuelve -1 cuando no hay viaje (todos los botones quedan como círculos).
+ * Devuelve -1 cuando no hay viaje o ya no quedan grupos.
  */
 export function resolveActivePhaseIndex(input: ActivePhaseInput): number {
-  const {
-    assignmentType,
-    status,
-    isTraveling,
-    currentTargetGroupIndex,
-    totalGroups,
-  } = input;
+  const { assignmentType, status, currentTargetGroupIndex, totalGroups } = input;
 
   if (totalGroups <= 0) return -1;
-  if (currentTargetGroupIndex >= totalGroups) return 5; // Meta
+  if (currentTargetGroupIndex >= totalGroups) return -1;
   if (!assignmentType) return -1;
 
-  if (assignmentType === AssignmentType.PICKUP) {
-    if (status === IDeliveryStatus.IN_PROGRESS) return 1; // Recogido
-    // Un grupo terminal aún no ha avanzado el índice: ya pasamos a "En camino".
-    if (isTerminalStatus(status)) return 2;
-    return 0; // Ir a recoger
-  }
-
-  // DELIVERY
-  if (isTerminalStatus(status)) return 4; // Entregado
-  if (status === IDeliveryStatus.IN_PROGRESS) {
-    // isTraveling se apaga cuando el GPS detecta la llegada al destino.
-    return isTraveling ? 3 : 4; // Llegué : Entregado
-  }
-  return 2; // En camino
+  if (isTerminalStatus(status)) return 2;
+  if (status === IDeliveryStatus.IN_PROGRESS) return 1;
+  return 0;
 }
 
 /**
  * Solo la fase activa con un estado no terminal abre el modal de cambio de
- * estado. La meta y los estados cerrados son indicadores, no acciones.
+ * estado. La fase final es un indicador: el cierre se hace desde la anterior.
  */
 export function isPhaseActionable(
   phaseIndex: number,
   input: ActivePhaseInput,
 ): boolean {
   if (phaseIndex < 0 || phaseIndex >= TRIP_PHASES.length) return false;
-  if (phaseIndex === 5) return false;
+  if (phaseIndex === 2) return false; // fase final: indicador, no acción
   return !isTerminalStatus(input.status);
 }
