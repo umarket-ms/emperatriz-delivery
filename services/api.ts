@@ -7,6 +7,7 @@ import { getStoredRefreshToken } from './auth-fetch';
 import { authStore } from '@/stores/authStore';
 import { ApiEndpoints } from '../utils/api-endpoints';
 import { refreshAccessToken } from './tokenManager';
+import { isNetworkError, logNetworkOnce, shortErrorMessage } from '../utils/networkDiagnostics';
 
 let authFailureHandler: (() => void | Promise<void>) | null = null;
 let isRefreshing = false;
@@ -290,7 +291,14 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
                     }
                 }
             } catch (refreshError: any) {
-                console.error('[api] Error durante refresh/retry:', refreshError?.message || refreshError);
+                if (isNetworkError(refreshError)) {
+                    logNetworkOnce(
+                        'api.refresh-network',
+                        `[api] Backend no disponible al refrescar (${shortErrorMessage(refreshError)})`,
+                    );
+                } else {
+                    console.error('[api] Error durante refresh/retry:', refreshError?.message || refreshError);
+                }
                 // Only trigger auth failure if the refresh token no longer exists
                 // (network errors during refresh should NOT trigger logout)
                 try {
@@ -354,10 +362,10 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
         return fetchResult;
     } catch (error:any) {
         // Retry on network errors with exponential backoff (max 3 attempts)
-        const isNetworkError = error instanceof TypeError &&
+        const looksLikeNetworkError = error instanceof TypeError &&
             (error.message.includes('Network request failed') || error.message.includes('fetch'));
 
-        if (isNetworkError && !(error as any).__retryCount) {
+        if (looksLikeNetworkError && !(error as any).__retryCount) {
             const maxRetries = 3;
             for (let attempt = 1; attempt <= maxRetries; attempt++) {
                 const delayMs = Math.pow(2, attempt) * 500; // 1s, 2s, 4s
@@ -394,7 +402,14 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
             }
         }
 
-        console.log('API Request Error:', error);
+        if (isNetworkError(error)) {
+            logNetworkOnce(
+                'api.network',
+                `[api] Backend no disponible (${shortErrorMessage(error)})`,
+            );
+        } else {
+            console.warn('API Request Error:', error);
+        }
         return {
             error: `Error de conexión: ${error instanceof Error ? error.message : String(error)}`,
             status: 0,
