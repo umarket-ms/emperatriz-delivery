@@ -128,7 +128,9 @@ export const styles = StyleSheet.create({
   },
   stepperContainer: {
     position: "absolute",
-    bottom: 150,
+    // El panel de distancia/tiempo ahora ocupa una sola línea (~35 px a
+    // bottom: 8), así que el stepper puede bajar y quedar ~10 px sobre él.
+    bottom: 54,
     left: 12,
     right: 12,
   },
