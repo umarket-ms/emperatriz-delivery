@@ -15,20 +15,21 @@ export interface TripPhase {
 }
 
 export const TRIP_PHASES: readonly TripPhase[] = [
-  { id: "PICKUP", step: 1, label: "Iniciar" },
+  { id: "PICKUP", step: 1, label: "Iniciar Viaje" },
   { id: "EN_ROUTE", step: 2, label: "En camino" },
   { id: "FINISH", step: 3, label: "Finalizar" },
 ];
 
-/** Cada fase se nombra según el tipo de envío: una entrega nunca debe decir
- * "Recoger" en la fase inicial. */
+/** La primera fase SIEMPRE es «Iniciar Viaje»: desde ahí se sale de camino a
+ * recoger o a entregar. Solo la fase final depende del tipo de envío. */
 export function getPhaseLabel(
   phaseIndex: number,
   assignmentType?: AssignmentType | null,
 ): string {
-  const isPickup = assignmentType === AssignmentType.PICKUP;
-  if (phaseIndex === 0) return isPickup ? "Recoger" : "Entregar";
-  if (phaseIndex === 2) return isPickup ? "Recoger" : "Entregado";
+  if (phaseIndex === 0) return "Iniciar Viaje";
+  if (phaseIndex === 2) {
+    return assignmentType === AssignmentType.PICKUP ? "Recogido" : "Entregado";
+  }
   return TRIP_PHASES[phaseIndex]?.label ?? "";
 }
 

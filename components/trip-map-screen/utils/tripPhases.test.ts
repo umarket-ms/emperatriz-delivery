@@ -23,7 +23,7 @@ const phaseAt = (overrides: Partial<ActivePhaseInput>): number =>
 describe("TRIP_PHASES", () => {
   it("define tres fases y ninguna meta", () => {
     expect(TRIP_PHASES.map((phase) => phase.label)).toEqual([
-      "Iniciar",
+      "Iniciar Viaje",
       "En camino",
       "Finalizar",
     ]);
@@ -35,12 +35,12 @@ describe("TRIP_PHASES", () => {
     ]);
   });
 
-  it("las etiquetas se adaptan al tipo de assignment", () => {
-    expect(getPhaseLabel(0, AssignmentType.PICKUP)).toBe("Recoger");
-    expect(getPhaseLabel(0, AssignmentType.DELIVERY)).toBe("Entregar");
+  it("la primera fase es siempre Iniciar Viaje y la final depende del tipo", () => {
+    expect(getPhaseLabel(0, AssignmentType.PICKUP)).toBe("Iniciar Viaje");
+    expect(getPhaseLabel(0, AssignmentType.DELIVERY)).toBe("Iniciar Viaje");
     expect(getPhaseLabel(1, AssignmentType.DELIVERY)).toBe("En camino");
     expect(getPhaseLabel(2, AssignmentType.DELIVERY)).toBe("Entregado");
-    expect(getPhaseLabel(2, AssignmentType.PICKUP)).toBe("Recoger");
+    expect(getPhaseLabel(2, AssignmentType.PICKUP)).toBe("Recogido");
   });
 });
 

@@ -103,6 +103,9 @@ const getAuthOptions = async (options: Record<string, any> = {}): Promise<Reques
     try {
         const accessToken = authStore.getAccessToken();
         const headers: Record<string, string> = {
+            // Las peticiones con FormData no usan defaultOptions, así que sin
+            // esto el backend ve X-App: unknown y pierde el tenant dueño.
+            'X-App': 'delivery',
             ...(options.headers || {}),
         };
 
