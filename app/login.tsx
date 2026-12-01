@@ -194,7 +194,7 @@ export default function LoginScreen() {
                             style={styles.logo}
                             contentFit="contain"
                         />
-                        <Text style={styles.title}>Tiendas Dominicanas Mensajeria</Text>
+                        <Text style={styles.title}>Mundeko Delivery</Text>
                         <Text style={styles.apiUrl}>
                             {apiStatus === null ? (
                                 <>

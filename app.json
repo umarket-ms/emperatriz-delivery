@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "tiendas dominicanas delivery",
-    "slug": "emperatriz-delivery",
+    "name": "Mundeko Delivery",
+    "slug": "mundeko-delivery",
     "version": "1.0.0",
     "autolinking": {
       "buildFromSource": ["expo-task-manager", "unimodules-app-loader"]
@@ -17,7 +17,7 @@
     },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "tiendasdominicanasdelivery",
+    "scheme": "mundekodelivery",
     "extra": {
       "apiUrl": {
         "EXPO_PUBLIC_API_URL_PROD": "https://api.mundeko.com",
@@ -47,7 +47,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#1A1125"
+        "backgroundColor": "#10B981"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
@@ -58,7 +58,7 @@
         "android.permission.CAMERA",
         "android.permission.RECEIVE_BOOT_COMPLETED"
       ],
-      "package": "com.valentinrod.tiendasdominicanas.mensajeria",
+      "package": "com.mundeko.delivery",
       "intentFilters": [
         {
           "action": "VIEW",
@@ -140,7 +140,7 @@
         {
           "image": "./assets/images/screen.png",
           "resizeMode": "contain",
-          "backgroundColor": "#1A1125"
+          "backgroundColor": "#10B981"
         }
       ],
       [

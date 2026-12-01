@@ -46,7 +46,7 @@ Archivo: `app.json`
 - API URLs en `expo.extra.apiUrl`
 - Socket URL en `expo.extra.socketUrl`
 - permisos Android: ubicación y audio
-- esquema deep link: `tiendasdominicanasdelivery`
+- esquema deep link: `mundekodelivery`
 - intent filters para `geo:` y Google Maps
 
 ## 2.3 Resolución de API base
@@ -671,7 +671,7 @@ Archivo: `package.json`
 
 ## 17) Flujo de despliegue (EAS Build + OTA Updates)
 
-Proyecto EAS: `emperatriz-delivery` (owner `valentinrod`, projectId en `app.json → extra.eas.projectId`). No hay CI/CD: todo es manual vía scripts npm.
+Proyecto EAS: `mundeko-delivery` (owner `valentinrod`, projectId en `app.json → extra.eas.projectId`). No hay CI/CD: todo es manual vía scripts npm.
 
 ### 17.1 Builds de binario (solo si cambia código nativo o se requiere nueva versión)
 

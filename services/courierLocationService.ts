@@ -291,7 +291,7 @@ class CourierLocationTrackingService {
         pausesUpdatesAutomatically: false,
         showsBackgroundLocationIndicator: true,
         foregroundService: {
-          notificationTitle: "Tiendas Dominicanas Delivery",
+          notificationTitle: "Mundeko Delivery",
           notificationBody: "Seguimiento de ubicación activo durante tu viaje",
           notificationColor: "#E53935",
           killServiceOnDestroy: false,
