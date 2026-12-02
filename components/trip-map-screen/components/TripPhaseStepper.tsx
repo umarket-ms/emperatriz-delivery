@@ -26,9 +26,13 @@ interface TripPhaseStepperProps {
 }
 
 /**
- * Tres fases por grupo: Recoger → En camino → Finalizar. La activa se deriva
+ * Dos fases por grupo: Iniciar Viaje → Finalizar. La activa se deriva
  * del estado del grupo actual, no del GPS, para que al pasar al siguiente
  * assignment el botón vuelva a estar disponible.
+ *
+ * La fase 1 sólo se ofrece como botón mientras su modal pueda sacar
+ * «En progreso»; ya en camino, el botón pasa a ser la fase 2 («Finalizar»),
+ * cuyo modal cierra con «Recoger»/«Entregado».
  */
 const TripPhaseStepper: React.FC<TripPhaseStepperProps> = React.memo(
   ({
@@ -59,7 +63,7 @@ const TripPhaseStepper: React.FC<TripPhaseStepperProps> = React.memo(
       >
         {TRIP_PHASES.map((phase, index) => {
           const isActive = index === activePhaseIndex;
-          const label = getPhaseLabel(index, currentGroupType);
+          const label = getPhaseLabel(index, currentGroupType, currentGroupStatus);
           const canPress = isActive && actionable;
 
           return (
@@ -103,7 +107,7 @@ const styles = StyleSheet.create({
   fadedBar: {
     opacity: 0.5,
   },
-  // Los tres pasos comparten el mismo ancho: flex:1 + minWidth:0 evita que
+  // Los pasos comparten el mismo ancho: flex:1 + minWidth:0 evita que
   // el botón activo (con etiqueta larga) se coma el espacio de los demás.
   circleButton: {
     flex: 1,

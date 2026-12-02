@@ -21,26 +21,41 @@ const phaseAt = (overrides: Partial<ActivePhaseInput>): number =>
   resolveActivePhaseIndex({ ...baseInput, ...overrides });
 
 describe("TRIP_PHASES", () => {
-  it("define tres fases y ninguna meta", () => {
+  it("define dos fases y ninguna meta", () => {
     expect(TRIP_PHASES.map((phase) => phase.label)).toEqual([
       "Iniciar Viaje",
-      "En camino",
       "Finalizar",
     ]);
-    expect(TRIP_PHASES.map((phase) => phase.step)).toEqual([1, 2, 3]);
+    expect(TRIP_PHASES.map((phase) => phase.step)).toEqual([1, 2]);
     expect(TRIP_PHASES.map((phase) => phase.id)).toEqual([
       "PICKUP",
-      "EN_ROUTE",
       "FINISH",
     ]);
   });
 
-  it("la primera fase es siempre Iniciar Viaje y la final depende del tipo", () => {
+  it("la fase 1 siempre es Iniciar Viaje, sin importar el estado", () => {
     expect(getPhaseLabel(0, AssignmentType.PICKUP)).toBe("Iniciar Viaje");
     expect(getPhaseLabel(0, AssignmentType.DELIVERY)).toBe("Iniciar Viaje");
-    expect(getPhaseLabel(1, AssignmentType.DELIVERY)).toBe("En camino");
-    expect(getPhaseLabel(2, AssignmentType.DELIVERY)).toBe("Entregado");
-    expect(getPhaseLabel(2, AssignmentType.PICKUP)).toBe("Recogido");
+    expect(
+      getPhaseLabel(0, AssignmentType.DELIVERY, IDeliveryStatus.IN_PROGRESS),
+    ).toBe("Iniciar Viaje");
+  });
+
+  it("la fase 2 nombra la acción mientras siga abierta y el resultado al cerrar", () => {
+    expect(getPhaseLabel(1, AssignmentType.DELIVERY, IDeliveryStatus.IN_PROGRESS)).toBe(
+      "Finalizar",
+    );
+    expect(getPhaseLabel(1, AssignmentType.DELIVERY)).toBe("Finalizar");
+    expect(getPhaseLabel(1, AssignmentType.DELIVERY, IDeliveryStatus.DELIVERED)).toBe(
+      "Entregado",
+    );
+    expect(getPhaseLabel(1, AssignmentType.PICKUP, IDeliveryStatus.DELIVERED)).toBe(
+      "Recogido",
+    );
+  });
+
+  it("no devuelve etiqueta para un índice fuera de rango", () => {
+    expect(getPhaseLabel(2, AssignmentType.DELIVERY)).toBe("");
   });
 });
 
@@ -51,49 +66,55 @@ describe("resolveActivePhaseIndex", () => {
     expect(phaseAt({ currentTargetGroupIndex: 2, totalGroups: 2 })).toBe(-1);
   });
 
-  it("asignado/pendiente -> Recoger", () => {
+  it("antes de salir → Iniciar Viaje", () => {
     expect(phaseAt({ status: IDeliveryStatus.ASSIGNED })).toBe(0);
     expect(phaseAt({ status: IDeliveryStatus.PENDING })).toBe(0);
+    expect(phaseAt({ status: IDeliveryStatus.ON_HOLD })).toBe(0);
+    expect(phaseAt({ status: IDeliveryStatus.SCHEDULED })).toBe(1);
   });
 
-  it("en progreso -> En camino, SIN depender del GPS", () => {
+  it("en progreso → fase 2, SIN depender del GPS", () => {
     expect(phaseAt({ status: IDeliveryStatus.IN_PROGRESS, isTraveling: true })).toBe(1);
     expect(phaseAt({ status: IDeliveryStatus.IN_PROGRESS, isTraveling: false })).toBe(1);
   });
 
-  it("terminal -> Finalizar", () => {
-    expect(phaseAt({ status: IDeliveryStatus.DELIVERED })).toBe(2);
+  it("terminal → fase 2", () => {
+    expect(phaseAt({ status: IDeliveryStatus.DELIVERED })).toBe(1);
     expect(
       phaseAt({
         assignmentType: AssignmentType.DELIVERY,
         status: IDeliveryStatus.DELIVERED,
       }),
-    ).toBe(2);
+    ).toBe(1);
+    expect(phaseAt({ status: IDeliveryStatus.CANCELLED })).toBe(1);
+    expect(phaseAt({ status: IDeliveryStatus.RETURNED })).toBe(1);
   });
 
-  it("regresión: tras entregar el grupo 1, iniciar el grupo 2 vuelve a En camino", () => {
+  it("regresión: tras entregar el grupo 1, el grupo 2 sin iniciar vuelve a Iniciar Viaje", () => {
     const delivered = phaseAt({
       assignmentType: AssignmentType.DELIVERY,
       status: IDeliveryStatus.DELIVERED,
       currentTargetGroupIndex: 0,
       isTraveling: false,
     });
-    expect(delivered).toBe(2);
+    expect(delivered).toBe(1);
 
     const next = phaseAt({
       assignmentType: AssignmentType.DELIVERY,
-      status: IDeliveryStatus.IN_PROGRESS,
+      status: IDeliveryStatus.ASSIGNED,
       currentTargetGroupIndex: 1,
       // El GPS del envío anterior ya llegó a destino; no debe bloquear.
       isTraveling: false,
     });
-    expect(next).toBe(1);
-    expect(isPhaseActionable(next, {
-      ...baseInput,
-      assignmentType: AssignmentType.DELIVERY,
-      status: IDeliveryStatus.IN_PROGRESS,
-      currentTargetGroupIndex: 1,
-    })).toBe(true);
+    expect(next).toBe(0);
+    expect(
+      isPhaseActionable(next, {
+        ...baseInput,
+        assignmentType: AssignmentType.DELIVERY,
+        status: IDeliveryStatus.ASSIGNED,
+        currentTargetGroupIndex: 1,
+      }),
+    ).toBe(true);
   });
 });
 
@@ -113,14 +134,33 @@ describe("isTerminalStatus", () => {
 });
 
 describe("isPhaseActionable", () => {
-  it("permite abrir el modal solo en fases vigentes", () => {
+  it("la fase 1 se ofrece sólo mientras su modal pueda sacar «En progreso»", () => {
     expect(isPhaseActionable(0, baseInput)).toBe(true);
-    expect(isPhaseActionable(1, { ...baseInput, status: IDeliveryStatus.IN_PROGRESS })).toBe(true);
+    expect(isPhaseActionable(0, { ...baseInput, status: IDeliveryStatus.PENDING })).toBe(true);
+    expect(isPhaseActionable(0, { ...baseInput, status: IDeliveryStatus.ON_HOLD })).toBe(true);
   });
 
-  it("bloquea la fase final, los estados terminales y una fase inexistente", () => {
+  it("NUNCA: «Iniciar Viaje» abierto con «Entregado» en el modal", () => {
+    // Regresión del bug: "en progreso" caía en la fase 1, así que el botón
+    // «Iniciar Viaje» abría un modal cuya opción era «Entregado».
+    const enProgreso = { ...baseInput, status: IDeliveryStatus.IN_PROGRESS };
+    expect(resolveActivePhaseIndex(enProgreso)).toBe(1);
+    expect(isPhaseActionable(0, enProgreso)).toBe(false);
+    // Y la fase vigente sí ofrece el cierre.
+    expect(isPhaseActionable(1, enProgreso)).toBe(true);
+    expect(getPhaseLabel(1, AssignmentType.DELIVERY, IDeliveryStatus.IN_PROGRESS)).toBe(
+      "Finalizar",
+    );
+  });
+
+  it("la fase 2 es botón mientras siga abierta y sólo indicador al cerrar", () => {
+    expect(isPhaseActionable(1, { ...baseInput, status: IDeliveryStatus.IN_PROGRESS })).toBe(true);
+    expect(isPhaseActionable(1, { ...baseInput, status: IDeliveryStatus.DELIVERED })).toBe(false);
+    expect(isPhaseActionable(1, { ...baseInput, status: IDeliveryStatus.CANCELLED })).toBe(false);
+  });
+
+  it("bloquea una fase inexistente", () => {
     expect(isPhaseActionable(2, baseInput)).toBe(false);
-    expect(isPhaseActionable(2, { ...baseInput, status: IDeliveryStatus.DELIVERED })).toBe(false);
     expect(isPhaseActionable(3, baseInput)).toBe(false);
     expect(isPhaseActionable(-1, baseInput)).toBe(false);
   });
