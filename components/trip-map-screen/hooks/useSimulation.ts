@@ -1,22 +1,49 @@
-import { useEffect, useRef, useState } from "react";
-import { Coordinate } from "../types";
-import { simulateDeviation } from "../utils/geoUtils";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { Coordinate, WaypointGroup } from "../types";
+import { nearestRouteIndex } from "../utils/geoUtils";
 
 export interface UseSimulationParams {
   sendToMap: (data: object) => void;
   routeCoordinates: Coordinate[];
   totalDistance: number;
   totalDuration: number;
+  /** Paradas de entrega ordenadas numéricamente (los pins 1, 2, 3…). */
+  groupedWaypoints: WaypointGroup[];
+  /** Parada que el sistema tiene como destino actual. */
+  currentTargetGroupIndex: number;
   onPositionUpdate: (pos: Coordinate) => void;
   onIndexUpdate: (idx: number) => void;
   onRemainingUpdate: (remDist: number, remDur: number) => void;
 }
 
 export interface UseSimulationResult {
-  isManualSimulation: boolean;
-  setIsManualSimulation: (value: boolean) => void;
+  /**
+   * Salta la posición a la parada que es objetivo ahora mismo.
+   * Devuelve false si no hay parada a la que saltar (ya se agotaron).
+   *
+   * No mueve nada por sí solo: sólo actúa al pulsar el botón.
+   */
+  stepToTargetGroup: () => boolean;
+  /** true mientras quede una parada pendiente de alcanzar. */
+  canStep: boolean;
 }
 
+/**
+ * Simulación de llegada por paradas (sólo __DEV__).
+ *
+ * Reemplaza al antiguo avance automático: ya no hay intervalo que recorra la
+ * geometría de la ruta punto a punto. Cada pulsación lleva al mensajero
+ * DIRECTAMENTE a la parada que el sistema tiene como destino, que es la
+ * misma que muestra el stepper.
+ *
+ * El avance entre paradas no lo decide este hook: el repartidor cierra el
+ * grupo con el modal de estado, eso cambia la parada destino, y la siguiente
+ * pulsación salta a la que ahora es destino.
+ *
+ * Se calcula el índice sobre la geometría para que la traza recorrida y los
+ * restantes se actualicen igual que con un desplazamiento real; si la ruta
+ * vino sin geometría, sólo se mueve la posición.
+ */
 export function useSimulation(
   params: UseSimulationParams,
 ): UseSimulationResult {
@@ -25,86 +52,89 @@ export function useSimulation(
     routeCoordinates,
     totalDistance,
     totalDuration,
+    groupedWaypoints,
+    currentTargetGroupIndex,
     onPositionUpdate,
     onIndexUpdate,
     onRemainingUpdate,
   } = params;
 
-  const [isManualSimulation, setIsManualSimulation] = useState<boolean>(false);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sendToMapRef = useRef(sendToMap);
+  const routeCoordinatesRef = useRef(routeCoordinates);
+  const totalDistanceRef = useRef(totalDistance);
+  const totalDurationRef = useRef(totalDuration);
+  const groupedWaypointsRef = useRef(groupedWaypoints);
+  const currentTargetGroupIndexRef = useRef(currentTargetGroupIndex);
   const onPositionUpdateRef = useRef(onPositionUpdate);
   const onIndexUpdateRef = useRef(onIndexUpdate);
   const onRemainingUpdateRef = useRef(onRemainingUpdate);
 
   useEffect(() => { sendToMapRef.current = sendToMap; }, [sendToMap]);
+  useEffect(() => { routeCoordinatesRef.current = routeCoordinates; }, [routeCoordinates]);
+  useEffect(() => { totalDistanceRef.current = totalDistance; }, [totalDistance]);
+  useEffect(() => { totalDurationRef.current = totalDuration; }, [totalDuration]);
+  useEffect(() => { groupedWaypointsRef.current = groupedWaypoints; }, [groupedWaypoints]);
+  useEffect(() => {
+    currentTargetGroupIndexRef.current = currentTargetGroupIndex;
+  }, [currentTargetGroupIndex]);
   useEffect(() => { onPositionUpdateRef.current = onPositionUpdate; }, [onPositionUpdate]);
   useEffect(() => { onIndexUpdateRef.current = onIndexUpdate; }, [onIndexUpdate]);
   useEffect(() => { onRemainingUpdateRef.current = onRemainingUpdate; }, [onRemainingUpdate]);
 
-  useEffect(() => {
-    if (!(__DEV__ && isManualSimulation) || routeCoordinates.length === 0) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      return;
+  const stepToTargetGroup = useCallback((): boolean => {
+    const waypoints = groupedWaypointsRef.current;
+    const targetGroup = waypoints?.[currentTargetGroupIndexRef.current];
+    const target = targetGroup?.coordinate;
+
+    if (!target || target.latitude == null || target.longitude == null) {
+      console.log(
+        "[useSimulation] sin parada destino en index",
+        currentTargetGroupIndexRef.current,
+      );
+      return false;
     }
 
-    console.log("[useSimulation] Iniciando simulación manual");
+    // Salto directo a la parada: sin desvío de GPS, hay que caer EN el pin.
+    onPositionUpdateRef.current(target);
 
-    let currentStep = 0;
-    const { length } = routeCoordinates;
+    sendToMapRef.current({
+      type: "SET_VIEW",
+      latitude: target.latitude,
+      longitude: target.longitude,
+      zoom: 15,
+    });
 
-    intervalRef.current = setInterval(() => {
-      const nextStep = currentStep + 1;
+    // La geometría da la posición sobre la ruta (traza + restantes). Sin ella
+    // sólo se mueve el mensajero: no hay tramo ni distancias que derivar.
+    const route = routeCoordinatesRef.current;
+    if (route.length > 0) {
+      const index = nearestRouteIndex(route, target);
+      const progress = index / route.length;
+      onRemainingUpdateRef.current(
+        totalDistanceRef.current * (1 - progress),
+        totalDurationRef.current * (1 - progress),
+      );
+      onIndexUpdateRef.current(index);
+    }
 
-      if (nextStep >= length) {
-        console.log("[useSimulation] Destino alcanzado (simulación)");
-        clearInterval(intervalRef.current!);
-        intervalRef.current = null;
-        setIsManualSimulation(false);
-        return;
-      }
+    console.log(
+      "[useSimulation] saltado a parada",
+      currentTargetGroupIndexRef.current,
+      target,
+    );
+    return true;
+  }, []);
 
-      const expectedPosition = routeCoordinates[nextStep];
-      if (!expectedPosition) {
-        console.log(
-          "[useSimulation][DEBUG] simulación: expectedPosition null en index",
-          nextStep,
-        );
-        return;
-      }
-
-      const actualPosition = simulateDeviation(expectedPosition);
-      onPositionUpdateRef.current(actualPosition);
-
-      sendToMapRef.current({
-        type: "SET_VIEW",
-        latitude: actualPosition.latitude,
-        longitude: actualPosition.longitude,
-        zoom: 15,
-      });
-
-      const progressPercentage = nextStep / length;
-      const remDist = totalDistance * (1 - progressPercentage);
-      const remDur = totalDuration * (1 - progressPercentage);
-      onRemainingUpdateRef.current(remDist, remDur);
-      onIndexUpdateRef.current(nextStep);
-
-      currentStep = nextStep;
-    }, 2000);
-
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-    };
-  }, [isManualSimulation, routeCoordinates, totalDistance, totalDuration]);
+  const canStep = useMemo(
+    () =>
+      Array.isArray(groupedWaypoints) &&
+      currentTargetGroupIndex >= 0 &&
+      currentTargetGroupIndex < groupedWaypoints.length,
+    [groupedWaypoints, currentTargetGroupIndex],
+  );
 
   return {
-    isManualSimulation,
-    setIsManualSimulation,
+    stepToTargetGroup,
+    canStep,
   };
 }

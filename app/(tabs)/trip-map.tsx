@@ -228,11 +228,13 @@ export default function TripMapScreen() {
     recalculateRouteOnDeviation,
   });
 
-  const { isManualSimulation, setIsManualSimulation } = useSimulation({
+  const { stepToTargetGroup, canStep } = useSimulation({
     sendToMap,
     routeCoordinates,
     totalDistance,
     totalDuration,
+    groupedWaypoints,
+    currentTargetGroupIndex: progression.currentTargetGroupIndex,
     onPositionUpdate: setCurrentPosition,
     onIndexUpdate: setCurrentIndex,
     onRemainingUpdate: useCallback((d: number, t: number) => {
@@ -498,10 +500,10 @@ export default function TripMapScreen() {
               )}
 
               {/* ── Opciones ────────────────────────────────── */}
-              {__DEV__ && routeCoordinates.length > 0 && (
+              {__DEV__ && groupedWaypoints.length > 0 && (
                 <SimulationControls
-                  isManualSimulation={isManualSimulation}
-                  onToggle={() => setIsManualSimulation(!isManualSimulation)}
+                  onPress={stepToTargetGroup}
+                  disabled={!canStep}
                 />
               )}
 

@@ -145,9 +145,6 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
     boxShadow: '0px 2px 4px rgba(17,24,39,0.35)',
   },
-  simulationButtonActive: {
-    backgroundColor: CustomColors.warning,
-  },
   loadingOverlay: {
     position: "absolute",
     top: 0,

@@ -38,3 +38,33 @@ export function simulateDeviation(coord: Coordinate): Coordinate {
   }
   return coord;
 }
+
+/**
+ * Índice de la coordenada de `route` más cercana a `target`.
+ *
+ * Es el mismo criterio que ya usan el seguimiento GPS y el trazado de la ruta
+ * para saber en qué punto de la geometría va el mensajero: sirve para que un
+ * salto de posición (simulación) actualice la traza y los restantes igual que
+ * lo haría un desplazamiento real.
+ *
+ * Devuelve 0 si la ruta está vacía o el destino es inválido.
+ */
+export function nearestRouteIndex(
+  route: Coordinate[],
+  target: Coordinate,
+): number {
+  if (!route || route.length === 0) return 0;
+  if (!target || target.latitude == null || target.longitude == null) return 0;
+
+  let nearest = 0;
+  let minDistance = Infinity;
+  route.forEach((coord, index) => {
+    if (!coord || coord.latitude == null || coord.longitude == null) return;
+    const distance = calculateDistance(target, coord);
+    if (distance < minDistance) {
+      minDistance = distance;
+      nearest = index;
+    }
+  });
+  return nearest;
+}
