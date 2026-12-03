@@ -5,6 +5,13 @@ import { streamService, StreamEventType } from "./eventStreamService";
 import { getApiUrl } from "./api";
 import { ApiEndpoints } from "../utils/api-endpoints";
 import { ensureFreshAccessToken } from "./tokenManager";
+import { IGpsReading } from "../interfaces/delivery/delivery";
+import {
+  MAX_BUFFERED_FIXES,
+  MAX_READING_AGE_MS,
+  selectReadings,
+  toGpsReading,
+} from "../utils/gpsReadings";
 
 /**
  * Nombre único de la tarea de ubicación en background.
@@ -108,6 +115,14 @@ class CourierLocationTrackingService {
   private manualLocationOverride: { lat: number; lng: number; accuracy: number } | null = null;
   private hasBackgroundPermission: boolean = false;
   private isBackgroundUpdatesActive: boolean = false;
+  /**
+   * Buffer circular de los últimos fixes vistos por el dispositivo. Alimenta
+   * `getRecentReadings()`, que es lo que la app manda en `gpsReadings` al
+   * cambiar el estado de un envío (antifraude del backend). Se llena ANTES del
+   * throttle de envío: refleja lo que el dispositivo vio, no lo que llegó al
+   * backend.
+   */
+  private recentFixes: Location.LocationObject[] = [];
   /**
    * true si el arranque de background updates quedó diferido por estar la app
    * en background (Android 12+ prohíbe arrancar el foreground service desde
@@ -642,6 +657,9 @@ class CourierLocationTrackingService {
   private handleLocationUpdate(location: Location.LocationObject) {
     try {
       // console.log('[LocationTracking] 🔄 handleLocationUpdate() llamado');
+      // Buffer de lecturas para el antifraude del cambio de estado: se llena
+      // ANTES del chequeo de conexión y del throttle, para no perder fixes.
+      this.rememberFix(location);
       // console.log('[LocationTracking] Coordenadas:', {
       //   lat: location.coords.latitude.toFixed(6),
       //   lng: location.coords.longitude.toFixed(6),
@@ -899,6 +917,40 @@ class CourierLocationTrackingService {
   }
 
   /**
+   * Guarda un fix en el buffer circular que alimenta `getRecentReadings()`.
+   * Idempotente por timestamp; se llama desde el pipeline de tracking (foreground
+   * y background) y de los one-shots de `getCurrentLocation()`.
+   */
+  private rememberFix(location: Location.LocationObject | null | undefined) {
+    if (!location || !location.coords) return;
+    const timestamp = location.timestamp ?? Date.now();
+    const last = this.recentFixes[this.recentFixes.length - 1];
+    if (last && last.timestamp === timestamp) return;
+    this.recentFixes.push({ ...location, timestamp });
+    if (this.recentFixes.length > MAX_BUFFERED_FIXES) {
+      this.recentFixes.splice(0, this.recentFixes.length - MAX_BUFFERED_FIXES);
+    }
+  }
+
+  /**
+   * Últimas lecturas del dispositivo como `IGpsReading[]`, listas para
+   * `gpsReadings`. El muestreo (≥10 s entre lecturas, tope de lecturas,
+   * orden ascendente) vive en `selectReadings`: con pares más cercanos el
+   * antifraude del backend marcaría como fraude a un mensajero en carretera.
+   *
+   * Las lecturas con más de `MAX_READING_AGE_MS` se descartan aquí; la
+   * lectura principal (la fresca) no pasa por este filtro, la decide
+   * `getGpsReadings()`.
+   */
+  getRecentReadings(limit?: number): IGpsReading[] {
+    return selectReadings(
+      this.recentFixes.map(toGpsReading),
+      limit,
+      MAX_READING_AGE_MS,
+    );
+  }
+
+  /**
    * Obtiene la ubicación actual sin iniciar tracking continuo.
    * Incluye: guarda contra superposición, solicitud de permisos,
    * fallback a última posición conocida, y reintento simple.
@@ -946,6 +998,7 @@ class CourierLocationTrackingService {
 
           const location = await Promise.race([locationPromise, timeoutPromise]);
           if (location) {
+            this.rememberFix(location);
             return location;
           }
         } catch (gpsError: any) {
@@ -960,6 +1013,7 @@ class CourierLocationTrackingService {
           const age = Date.now() - lastKnown.timestamp;
           if (age < 60_000) {
             console.log(`[LocationTracking] Usando última posición conocida (edad: ${(age / 1000).toFixed(1)}s)`);
+            this.rememberFix(lastKnown);
             return lastKnown;
           }
           console.log(`[LocationTracking] Última posición conocida muy antigua (${(age / 1000).toFixed(0)}s), descartando`);

@@ -443,12 +443,18 @@ Archivo: `services/courierLocationService.ts`
 - `startTracking()` / `stopTracking()`
 - `getTrackingStatus()`
 - `getCurrentLocation()`
+- `getRecentReadings(limit?)` → últimas lecturas como `IGpsReading[]` para
+  `gpsReadings` (buffer circular `recentFixes`, alimentado ANTES del throttle)
 
 ### Detalles
 
 - en dev: 10s y `minDistance = 0`
 - en prod: 15s y `minDistance = 10m`
 - emite por socket: `courier.location.update`
+- el buffer de lecturas se muestrea a ≥10s entre lecturas
+  (`utils/gpsReadings.ts:selectReadings`): con pares más cercanos el antifraude
+  del backend marcaría `gps_jitter_anomaly`/`gps_teleport_detected` en un
+  mensajero en carretera sin que haya fraude
 
 ## 7.8 OSRM
 
@@ -585,6 +591,24 @@ Archivo: `interfaces/delivery/deliveryStatus.ts`
 - carga de estados backend: `hooks/useStatusData.ts`
 - reglas evidencia: `hooks/useEvidenceFlags.ts`
 - métodos pago: `hooks/usePaymentMethods.ts` + `services/paymentMethodService.ts`
+
+### GPS obligatorio en «en progreso» / «entregado» / «devuelto»
+
+- modal real: `components/status-update/GroupStatusUpdateModal.tsx:executeUpdate`
+- cadena garantista: `components/status-update/getGpsReadings.ts` →
+  1. `getCurrentPositionAsync` (Balanced, timeout 8s, sin diálogo de ajustes)
+  2. `getLastKnownPositionAsync` (caché del sistema, ≤30 min)
+  3. `lastSentLocation` del tracker (`courierLocationService.getTrackingStatus`)
+  4. **nada ⇒ `unavailable`** ⇒ Alert accionable y el cambio **NO** se envía
+- el backend **rechaza** esos estados sin `gpsReadings`
+  (`locationproxy.CheckGps` en Go ⇒ 400) y analiza las lecturas que llegan
+  (antifraude ⇒ **409 `Location fraud detected`**)
+- utilidades/composición: `utils/gpsReadings.ts`
+  (`toGpsReading` convierte `speed` de **m/s a km/h**, que es la unidad del
+  contrato; sin eso `speed_inconsistency` se disparaba en todo trayecto rápido)
+- ⚠️ Regresión conocida que esto corrige: antes `getCurrentPositionAsync` se
+  llamaba **dentro del mismo `try` del PATCH**; si no había fix, la excepción
+  abortaba el envío y no llegaba **ni una request ni un log al backend**.
 
 ## 12.6 Evidencia fotográfica
 

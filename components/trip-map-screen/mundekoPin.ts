@@ -24,6 +24,13 @@ const CHANNEL_W = 94;
 const M_STROKE = 68;
 /** Halo blanco (mitad del grosor) alrededor del pin para contraste con el mapa. */
 const HALO_W = 46;
+/**
+ * Anillo de tinta (mitad del grosor) para marcar el primer/último destino de la
+ * ruta: se pinta por DEBAJO del halo, así solo asoma por fuera y queda como el
+ * borde de una pegatina. Grosor fino a escala de mapa (~0.8 px a 44 px).
+ */
+const INK_RING_W = 16;
+const INK_RING_COLOR = '#111827';
 
 /**
  * Lienzo que encierra el isotipo completo: órbita rotada (rx 440 / ry 190 /
@@ -127,6 +134,13 @@ export interface MundekoPinOptions {
     size?: number;
     /** Id único de `mask`; los marcadores comparten DOM y los ids deben serlo. */
     uid?: string;
+    /**
+     * Añade un contorno de tinta fino alrededor del pin completo. Se usa para
+     * marcar el primer/último destino de la ruta sin cambiar su color.
+     */
+    ring?: boolean;
+    /** Color del anillo de tinta; por defecto `#111827`. */
+    ringColor?: string;
 }
 
 let uidCounter = 0;
@@ -174,6 +188,10 @@ export function mundekoPinSvg(options: MundekoPinOptions): string {
         `<rect width="1024" height="1024" fill="#FFFFFF"/>` +
         `<path d="${ORBIT_FRONT}" stroke="#000000" stroke-width="${CHANNEL_W}" fill="none"/>` +
         `</mask></defs>` +
+        // anillo de tinta (opcional): por debajo del halo, solo asoma por fuera
+        (options.ring
+            ? `<path d="${PIN_PATH}" fill="${escapeXml(options.ringColor ?? INK_RING_COLOR)}" stroke="${escapeXml(options.ringColor ?? INK_RING_COLOR)}" stroke-width="${HALO_W + INK_RING_W * 2}" stroke-linejoin="round"/>`
+            : '') +
         // halo: silueta del pin expandida, para separarla del tile
         `<path d="${PIN_PATH}" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="${HALO_W}" stroke-linejoin="round"/>` +
         `<path d="${ORBIT_BACK}" fill="none" stroke="${escapeXml(accent)}" stroke-width="${RING_W}" stroke-linecap="round"/>` +

@@ -7,7 +7,7 @@ import {
 describe('networkDiagnostics', () => {
   describe('isNetworkError', () => {
     it.each([
-      'fetch failed: java.net.ConnectException: Failed to connect to /192.168.100.41:5501',
+      'fetch failed: java.net.ConnectException: Failed to connect to /192.168.1.6:5501',
       'Network request failed',
       'connect ECONNREFUSED 127.0.0.1:5501',
       'Aborted',

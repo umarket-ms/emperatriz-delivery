@@ -69,6 +69,19 @@ describe("useTripRouteSync", () => {
     expect(init.waypoints[1].iconHtml).toContain(">3</div>");
   });
 
+  it("marca con anillo de tinta el primer y el último destino de la ruta", () => {
+    const { init } = renderRouteSync([
+      makeGroup({ isFirstInRoute: true, isLastInRoute: false }),
+      makeGroup({ isFirstInRoute: false, isLastInRoute: false }),
+      makeGroup({ isFirstInRoute: false, isLastInRoute: true }),
+    ]);
+
+    // stroke-width 78 = halo blanco (46) + 2 × filete de tinta (16)
+    expect(init.waypoints[0].iconHtml).toContain('stroke-width="78"');
+    expect(init.waypoints[1].iconHtml).not.toContain('stroke-width="78"');
+    expect(init.waypoints[2].iconHtml).toContain('stroke-width="78"');
+  });
+
   it("no envía INIT_ROUTE cuando la ruta está vacía", () => {
     const sendToMap = jest.fn();
     renderHook(() =>

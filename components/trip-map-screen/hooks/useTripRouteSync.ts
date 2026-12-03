@@ -89,6 +89,9 @@ export function useTripRouteSync(params: UseTripRouteSyncParams): void {
           ...MUNDEKO_PIN_COLORS.location,
           label: String(idx + 1),
           badge: g.count > 1 ? g.count : 0,
+          // Primer y último destino de la ruta: anillo de tinta fino. Siguen
+          // siendo amarillos; el anillo solo los distingue de los intermedios.
+          ring: g.isFirstInRoute || g.isLastInRoute,
         }),
       };
     });

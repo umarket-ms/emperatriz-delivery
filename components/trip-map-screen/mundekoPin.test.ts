@@ -60,6 +60,29 @@ describe("mundekoPinSvg", () => {
     expect(a).toContain(`mask="url(#${idOf(a)})"`);
   });
 
+  it("el anillo de tinta opcional se pinta por debajo del halo (solo asoma por fuera)", () => {
+    const withRing = mundekoPinSvg({ fill: "#FFCC00", label: "1", ring: true, uid: "t9" });
+    // HALO_W (46) + 2 × INK_RING_W (16) = 78; el halo blanco (46) va después
+    // y deja un filete de tinta de 16 unidades por fuera.
+    expect(withRing).toContain('stroke-width="78"');
+    expect(withRing.indexOf('stroke="#111827"')).toBeLessThan(
+      withRing.indexOf('stroke="#FFFFFF"'),
+    );
+
+    const withoutRing = mundekoPinSvg({ fill: "#FFCC00", label: "1", uid: "t10" });
+    expect(withoutRing).not.toContain('stroke-width="78"');
+
+    const custom = mundekoPinSvg({
+      fill: "#FFCC00",
+      label: "1",
+      ring: true,
+      ringColor: "#0F172A",
+      uid: "t11",
+    });
+    expect(custom).toContain('stroke="#0F172A"');
+    expect(custom).not.toContain('stroke="#111827"');
+  });
+
   it("escapa el label para no romper el markup", () => {
     expect(mundekoPinSvg({ fill: "#10B981", label: '<b>&"7"', uid: "t4" })).toContain(
       "&lt;b&gt;&amp;&quot;7&quot;",

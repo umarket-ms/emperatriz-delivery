@@ -1,8 +1,9 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { DeliveryItemAdapter } from "@/interfaces/delivery/deliveryAdapters";
 import { IDeliveryStatus } from "@/interfaces/delivery/deliveryStatus";
 import { AssignmentType } from "@/utils/enum";
 import { WaypointGroup } from "../types";
+import { isTerminalStatus } from "../utils/tripPhases";
 
 export interface ProgressionState {
   currentTargetGroupIndex: number;
@@ -92,6 +93,45 @@ export function useGroupProgressHandlers({
   setGroupStatusModalVisible,
 }: GroupProgressHandlersParams): GroupProgressHandlersResult {
   const { currentTargetGroupIndex, deliveryStatusOverrides } = progression;
+
+  // Reancla el índice cuando el grupo destino desaparece de la lista.
+  //
+  // Al cerrar un assignment su entrega sale de `tripDeliveries` y, con ella,
+  // su waypoint de `groupedWaypoints` (el lookup por assignmentId ya no lo
+  // encuentra). El índice sólo avanza, así que se queda apuntando más allá
+  // del final: `resolveActivePhaseIndex` devuelve -1 y el stepper se queda
+  // sin píldora activa, sin volver a «Iniciar Viaje», aunque aún haya otro
+  // assignment pendiente.
+  //
+  // El RESET que dispara un cambio de `tripData` lo tapaba, pero sólo si el
+  // recálculo de ruta llegaba a completarse: si volvía temprano (sin
+  // ubicación, sin entregas pendientes, error) el índice quedaba clavado.
+  //
+  // Si NO queda ningún grupo abierto no se toca: es el viaje terminado y
+  // ninguna fase debe estar activa.
+  useEffect(() => {
+    if (groupedWaypoints.length === 0) return;
+    if (currentTargetGroupIndex < groupedWaypoints.length) return;
+
+    const firstOpenIndex = groupedWaypoints.findIndex((group) =>
+      group.deliveries?.some((d) => {
+        if (!d) return false;
+        const status = deliveryStatusOverrides.get(d.id) ?? d.deliveryStatus?.title;
+        return !isTerminalStatus(status);
+      }),
+    );
+    if (firstOpenIndex < 0) return;
+
+    console.log(
+      "[useGroupProgressHandlers] índice fuera de rango (" +
+        currentTargetGroupIndex +
+        " de " +
+        groupedWaypoints.length +
+        "), reanclando al primer grupo abierto:",
+      firstOpenIndex,
+    );
+    dispatch({ type: "SET_TARGET_INDEX", index: firstOpenIndex });
+  }, [currentTargetGroupIndex, deliveryStatusOverrides, groupedWaypoints, dispatch]);
 
   const handleProgressGroup = useCallback((deliveries: DeliveryItemAdapter[]) => {
     console.log("[TripMapScreen] handleProgressGroup llamado con deliveries:", deliveries);
