@@ -14,9 +14,9 @@ import {
  */
 
 describe("pinGeometry", () => {
-  it("conserva el aspecto del isotipo (896×725) y ancla en la punta", () => {
-    expect(pinGeometry(44)).toEqual({ width: 44, height: 36, anchor: [22, 35] });
-    expect(pinGeometry(50)).toEqual({ width: 50, height: 40, anchor: [25, 39] });
+  it("conserva el aspecto del lienzo (896×900) y ancla en la punta", () => {
+    expect(pinGeometry(44)).toEqual({ width: 44, height: 44, anchor: [22, 42] });
+    expect(pinGeometry(50)).toEqual({ width: 50, height: 50, anchor: [25, 48] });
   });
 
   it("la ancla queda centrada horizontalmente y en el borde inferior (la punta)", () => {
@@ -120,9 +120,9 @@ describe("color", () => {
     expect(pinTextColor("no-es-color")).toBe("#FFFFFF");
   });
 
-  it("expone los presets de marca, mensajero y ubicación", () => {
-    expect(MUNDEKO_PIN_COLORS.brand.fill).toBe("#10B981");
-    expect(MUNDEKO_PIN_COLORS.courier.fill).toBe("#2196F3");
+  it("expone los presets de posición (azul intenso), mensajero y ubicación", () => {
+    expect(MUNDEKO_PIN_COLORS.brand.fill).toBe("#0D6EFD");
+    expect(MUNDEKO_PIN_COLORS.courier.fill).toBe("#0D6EFD");
     expect(MUNDEKO_PIN_COLORS.location.fill).toBe("#FFCC00");
     expect(MUNDEKO_PIN_COLORS.location.textColor).toBe("#111827");
   });

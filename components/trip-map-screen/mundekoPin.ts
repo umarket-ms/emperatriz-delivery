@@ -33,10 +33,12 @@ const INK_RING_W = 16;
 const INK_RING_COLOR = '#111827';
 
 /**
- * Lienzo que encierra el isotipo completo: órbita rotada (rx 440 / ry 190 /
- * −20° → x 64…960, y 250…775 con el trazo) + punta del pin (y 940) + halo.
+ * Lienzo que encierra el isotipo completo: disco del pin (y≈120…680) + órbita
+ * rotada (rx 440 / ry 190 / −20° → x 64…960) + punta del pin (y 940) + halo y
+ * anillo de tinta. Empezaba en y=240 y recortaba la parte superior del disco:
+ * el pin se veía "cortado arriba".
  */
-const VIEWBOX = { x: 64, y: 240, w: 896, h: 725 };
+const VIEWBOX = { x: 64, y: 80, w: 896, h: 900 };
 /** Punto del pin que debe caer sobre la coordenada. */
 const TIP_Y = 940;
 /** Centro del disco del pin, por encima del cruce de la órbita frontal. */
@@ -47,14 +49,16 @@ const LABEL_FONT = 'Inter,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Ar
 // ── Presets de color ──────────────────────────────────────────────────────────
 
 /**
- * Paleta de marca y de la app de entrega:
- *  - brand:     isotipo esmeralda de `public/brand/` (dirección, checkout).
- *  - courier:   mensajero (delivery) — Azul En Progreso del design system.
+ * Paleta de los pines de mapa:
+ *  - brand:     pin de posición (dirección, checkout) — Azul Intenso #0D6EFD,
+ *               más vivo que el Azul En Progreso (#2196F3) para que destaque
+ *               sobre los tiles del mapa.
+ *  - courier:   mensajero (delivery) — mismo Azul Intenso.
  *  - location:  destinos/ubicaciones (delivery) — Ámbar Pendiente.
  */
 export const MUNDEKO_PIN_COLORS = {
-    brand: { fill: '#10B981', accent: '#059669', textColor: '#FFFFFF' },
-    courier: { fill: '#2196F3', accent: '#1565C0', textColor: '#FFFFFF' },
+    brand: { fill: '#0D6EFD', accent: '#0A53BE', textColor: '#FFFFFF' },
+    courier: { fill: '#0D6EFD', accent: '#0A53BE', textColor: '#FFFFFF' },
     location: { fill: '#FFCC00', accent: '#C99700', textColor: '#111827' }
 } as const;
 
@@ -103,8 +107,8 @@ export interface PinGeometry {
 }
 
 /**
- * Tamaño y ancla del marcador. El alto deriva del aspecto real del isotipo
- * (896×725) para que el SVG no se deforme, y el ancla cae en la punta del pin.
+ * Tamaño y ancla del marcador. El alto deriva del aspecto real del lienzo
+ * (896×900) para que el SVG no se deforme, y el ancla cae en la punta del pin.
  */
 export function pinGeometry(width = 44): PinGeometry {
     const w = width;
