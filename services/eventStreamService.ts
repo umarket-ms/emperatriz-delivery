@@ -11,6 +11,7 @@ import { IEnterpriseEntity, IUserEntity } from '@/interfaces/auth';
 import { IDeliveryAssignmentEntity } from '@/interfaces/delivery/delivery';
 import { adaptDeliveriesToAdapter } from '@/interfaces/delivery/deliveryAdapters';
 import { SseFrameParser, SseMessage } from './sse-parser';
+import { logNetworkOnce } from '../utils/networkDiagnostics';
 
 /** Payload que emite el backend en cada evento de negocio. */
 export interface StreamEventPayload<T> {
@@ -110,8 +111,9 @@ class EventStreamService {
 
     const token = await ensureFreshAccessToken();
     if (!token) {
-      console.log(
-        '[EventStream] Sin token disponible. Reintentando en el próximo ciclo.',
+      logNetworkOnce(
+        'eventstream.no-token',
+        '[EventStream] Sin token disponible; reintentando en el próximo ciclo',
       );
       return false;
     }

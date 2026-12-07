@@ -10,7 +10,7 @@ interface DeliveryContextType {
     loading: boolean;
     refreshing: boolean;
     error: string | null;
-    fetchDeliveries: (isRefreshing?: boolean) => Promise<void>;
+    fetchDeliveries: (isRefreshing?: boolean) => Promise<DeliveryItemAdapter[]>;
     onRefresh: () => void;
     handleDeliveryUpdated: (data: DeliveryItemAdapter) => void;
     handleDeliveryAssigned: (data: DeliveryItemAdapter) => void;
@@ -69,7 +69,7 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
         init();
     }, [isAuthenticated, isLoading]);
 
-    const fetchDeliveries = async (isRefreshing = false) => {
+    const fetchDeliveries = async (isRefreshing = false): Promise<DeliveryItemAdapter[]> => {
         if (!isRefreshing) {
             setLoading(true);
         }
@@ -80,10 +80,12 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
 
             setAllDeliveries(deliveriesData);
             setDeliveries(deliveriesData);
+            return deliveriesData;
         } catch (err: any) {
             const errorMessage = err instanceof Error ? err.message : 'Error desconocido';
             setError(errorMessage);
             console.log('Error al cargar entregas 2:', err);
+            return [];
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -108,10 +110,11 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
         fetchDeliveries();
     };
 
-    const handleDriversGroupAssigned = (data: DeliveryItemAdapter[]) => {
-        // Reemplazar toda la lista con la recibida (ya viene completa y ordenada desde el backend)
-        setDeliveries(data);
-        setAllDeliveries(data);
+    const handleDriversGroupAssigned = (_data: DeliveryItemAdapter[]) => {
+        // El evento SSE puede llegar con datos parciales (p. ej. sin coordenadas
+        // de nominatim). Recargar desde la API garantiza la lista completa y
+        // ordenada que RouteContext necesita para calcular la ruta óptima.
+        fetchDeliveries();
     };
 
     const handleDeliveryReordered = (_data: DeliveryItemAdapter) => {

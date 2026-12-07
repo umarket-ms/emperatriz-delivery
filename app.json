@@ -1,8 +1,11 @@
 {
   "expo": {
-    "name": "tiendas dominicanas delivery",
-    "slug": "emperatriz-delivery",
+    "name": "Mundeko Delivery",
+    "slug": "mundeko-delivery",
     "version": "1.0.0",
+    "autolinking": {
+      "buildFromSource": ["expo-task-manager", "unimodules-app-loader"]
+    },
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -14,16 +17,16 @@
     },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "tiendasdominicanasdelivery",
+    "scheme": "mundekodelivery",
     "extra": {
       "apiUrl": {
         "EXPO_PUBLIC_API_URL_PROD": "https://api.mundeko.com",
-        "EXPO_PUBLIC_API_URL_DEV_IOS": "http://localhost:80",
-        "EXPO_PUBLIC_API_URL_DEV_ANDROID": "http://192.168.100.41:5500",
-        "EXPO_PUBLIC_API_URL_DEFAULT": "http://192.168.100.41:5500"
+        "EXPO_PUBLIC_API_URL_DEV_IOS": "http://192.168.1.6:5501",
+        "EXPO_PUBLIC_API_URL_DEV_ANDROID": "http://192.168.1.6:5501",
+        "EXPO_PUBLIC_API_URL_DEFAULT": "http://192.168.1.6:5501"
       },
       "socketUrl": {
-        "development": "http://192.168.100.41:5500",
+        "development": "http://192.168.1.6:5501",
         "production": "https://api.mundeko.com"
       },
       "SENTRY_DSN": "https://576eb575e45146d3ac2395192d8cf6b5@glitchtip.mundeko.com/6",
@@ -44,7 +47,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#1A1125"
+        "backgroundColor": "#10B981"
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
@@ -52,9 +55,10 @@
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
       ],
-      "package": "com.valentinrod.tiendasdominicanas.mensajeria",
+      "package": "com.mundeko.delivery",
       "intentFilters": [
         {
           "action": "VIEW",
@@ -112,6 +116,7 @@
           "root": "./app"
         }
       ],
+      "./modules/expo-pip-local/app.plugin.js",
       [
         "expo-location",
         {
@@ -135,7 +140,7 @@
         {
           "image": "./assets/images/screen.png",
           "resizeMode": "contain",
-          "backgroundColor": "#1A1125"
+          "backgroundColor": "#10B981"
         }
       ],
       [

@@ -4,8 +4,27 @@ import { getStoredRefreshToken, storeRefreshToken, clearRefreshToken } from './a
 import { authStore } from '@/stores/authStore';
 import { ApiEndpoints } from '../utils/api-endpoints';
 import { validateJwtHasEnterprise, logJwtValidation } from '../utils/jwt-utils';
+import {
+  isNetworkError,
+  logNetworkOnce,
+  shortErrorMessage,
+} from '../utils/networkDiagnostics';
 
 const REFRESH_IN_PROGRESS_KEY = 'refresh_in_progress';
+
+/**
+ * Tras un fallo de red no tiene sentido volver a golpear el backend en cada
+ * ciclo de polling: se guarda un breve cooldown en memoria y se conserva el
+ * refresh token (NUNCA se limpia por un error de conexión).
+ */
+const NETWORK_COOLDOWN_MS = 10_000;
+let networkCooldownUntil = 0;
+let lastRefreshWasNetworkError = false;
+
+/** True si el último refresh falló por red/backend caído (no por auth). */
+export function isLastRefreshNetworkError(): boolean {
+  return lastRefreshWasNetworkError;
+}
 
 export interface RefreshResult {
   accessToken: string;
@@ -100,6 +119,15 @@ export async function refreshAccessToken(): Promise<RefreshResult | null> {
     return pendingRefresh;
   }
 
+  if (Date.now() < networkCooldownUntil) {
+    lastRefreshWasNetworkError = true;
+    logNetworkOnce(
+      'tokenManager.cooldown',
+      '[TokenManager] Backend aún no disponible; omitiendo refresh temporalmente',
+    );
+    return null;
+  }
+
   pendingRefresh = doRefresh();
 
   try {
@@ -110,6 +138,7 @@ export async function refreshAccessToken(): Promise<RefreshResult | null> {
 }
 
 async function doRefresh(): Promise<RefreshResult | null> {
+  lastRefreshWasNetworkError = false;
   const refreshToken = await getStoredRefreshToken();
   if (!refreshToken) {
     console.warn('[TokenManager] No hay refresh token disponible');
@@ -207,7 +236,18 @@ async function refreshViaHttp(refreshToken: string): Promise<RefreshResult | nul
       carrier: refreshData.carrier ?? null,
     };
   } catch (error: any) {
-    console.error('[TokenManager] Error en refresh vía HTTP (timeout/red) — NO limpiando token:', error?.message || error);
+    if (isNetworkError(error)) {
+      // Backend reiniciándose o sin conectividad: es esperado. Se conserva el
+      // token, se aplica un cooldown y se avisa UNA VEZ por ventana.
+      lastRefreshWasNetworkError = true;
+      networkCooldownUntil = Date.now() + NETWORK_COOLDOWN_MS;
+      logNetworkOnce(
+        'tokenManager.network',
+        `[TokenManager] Backend no disponible, sesión conservada (${shortErrorMessage(error)})`,
+      );
+    } else {
+      console.error('[TokenManager] Error inesperado en refresh vía HTTP:', error?.message || error);
+    }
     return null;
   }
 }

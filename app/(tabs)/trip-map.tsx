@@ -21,19 +21,22 @@ import { useGpsTracking } from "@/components/trip-map-screen/hooks/useGpsTrackin
 import { useSimulation } from "@/components/trip-map-screen/hooks/useSimulation";
 import { useTripRouteSync } from "@/components/trip-map-screen/hooks/useTripRouteSync";
 import TripMapView from "@/components/trip-map-screen/components/TripMapView";
-import MapControls from "@/components/trip-map-screen/components/MapControls";
+import TripPhaseStepper from "@/components/trip-map-screen/components/TripPhaseStepper";
 import SimulationControls from "@/components/trip-map-screen/components/SimulationControls";
 import ManualLocationControls from "@/components/trip-map-screen/components/ManualLocationControls";
 import CenterLocationButton from "@/components/trip-map-screen/components/CenterLocationButton";
+import FabMenu from "@/components/trip-map-screen/components/FabMenu";
 import RealtimeStatusIndicator from "@/components/trip-map-screen/components/RealtimeStatusIndicator";
 import TripMapLoadingState from "@/components/trip-map-screen/components/TripMapLoadingState";
 import TripMapErrorState from "@/components/trip-map-screen/components/TripMapErrorState";
 import ScheduledDeliveriesPanel from "@/components/trip-map-screen/components/ScheduledDeliveriesPanel";
 import { useScheduledDeliveries } from "@/components/trip-map-screen/hooks/useScheduledDeliveries";
+import { refreshDeliveriesAndRoute } from "@/components/trip-map-screen/hooks/refreshDeliveriesAndRoute";
 import ElementsBottomSheet from "@/components/ElementsBottomSheet";
 import type { ElementsBottomSheetMethods } from "@/components/ElementsBottomSheet";
 import { Ionicons } from "@expo/vector-icons";
 import { useDelivery } from "@/context/DeliveryContext";
+import { usePip } from "@/contexts/PipContext";
 
 export default function TripMapScreen() {
   const {
@@ -46,7 +49,10 @@ export default function TripMapScreen() {
     setTripDeliveries,
   } = useRouteContext();
 
-  const { allDeliveries } = useDelivery();
+  const { allDeliveries, fetchDeliveries } = useDelivery();
+
+  // ===== Picture-in-Picture (ventana flotante al minimizar) =====
+  const { isInPipMode, isPipAvailable, minimizeToPip, setAutoEnterEnabled } = usePip();
 
   // ===== Entregas programadas (hora pactada con el cliente) =====
   const { scheduledDeliveries } = useScheduledDeliveries(allDeliveries);
@@ -121,6 +127,21 @@ export default function TripMapScreen() {
     setAssignmentModalVisible,
   } = useTripModals(groupedWaypoints, tripDeliveries);
 
+  // ===== Auto-entrada a PiP al pulsar Home =====
+  // Solo con viaje activo y sin modales abiertos: si no, el courier no podría
+  // reabrir la app desde el login o atender un modal con la app minimizada.
+  const hasActiveTrip = !!tripData && groupedWaypoints.length > 0;
+  const anyModalOpen = groupStatusModalVisible || assignmentModalVisible;
+  const autoEnterTarget = hasActiveTrip && !anyModalOpen;
+
+  useEffect(() => {
+    if (!isPipAvailable) return;
+    setAutoEnterEnabled(autoEnterTarget);
+    // Al desmontar (cambio de pantalla, cierre de app) siempre desactivamos,
+    // para no dejar la app "pegada" en PiP en arranques futuros.
+    return () => setAutoEnterEnabled(false);
+  }, [isPipAvailable, autoEnterTarget, setAutoEnterEnabled]);
+
   // ----- Position tracking state -----
   const [isTraveling, setIsTraveling] = useState<boolean>(false);
   const [currentPosition, setCurrentPosition] = useState<Coordinate | null>(null);
@@ -129,20 +150,22 @@ export default function TripMapScreen() {
   const [remainingDuration, setRemainingDuration] = useState<number>(0);
 
   // ===== Refresh ruta optimizada (red de seguridad contra errores) =====
-  const handleRefreshRoute = useCallback(() => {
-    if (allDeliveries && allDeliveries.length > 0 && currentPosition) {
-      startRoutes(allDeliveries, currentPosition).catch((err: any) => {
-        const message = err?.message ?? "Error desconocido al actualizar la ruta";
-        console.log("[TripMapScreen] startRoutes failed:", message);
-        Alert.alert("No se pudo actualizar la ruta", message);
+  const handleRefreshRoute = useCallback(async () => {
+    try {
+      await refreshDeliveriesAndRoute({
+        currentPosition,
+        fetchDeliveries,
+        startRoutes,
+        // El fetch actualiza DeliveryContext; evitamos que el efecto de
+        // auto-arranque vuelva a calcular la misma ruta justo después.
+        onBeforeFetch: () => { hasAutoStartedRef.current = true; },
       });
-    } else if (currentPosition) {
-      recalculateRoutesViaBackend(currentPosition).catch((err: any) => {
-        console.log("[TripMapScreen] recalculateRoutesViaBackend failed:", err);
-        Alert.alert("No se pudo actualizar la ruta", "Intenta de nuevo en unos segundos.");
-      });
+    } catch (err: any) {
+      const message = err?.message ?? "Error desconocido al actualizar la ruta";
+      console.log("[TripMapScreen] startRoutes failed:", message);
+      Alert.alert("No se pudo actualizar la ruta", message);
     }
-  }, [allDeliveries, currentPosition, startRoutes, recalculateRoutesViaBackend]);
+  }, [currentPosition, fetchDeliveries, startRoutes]);
 
   // ----- Refs for stale closures -----
   const recalculateRef = useRef(recalculateRoutesViaBackend);
@@ -205,11 +228,13 @@ export default function TripMapScreen() {
     recalculateRouteOnDeviation,
   });
 
-  const { isManualSimulation, setIsManualSimulation } = useSimulation({
+  const { stepToTargetGroup, canStep } = useSimulation({
     sendToMap,
     routeCoordinates,
     totalDistance,
     totalDuration,
+    groupedWaypoints,
+    currentTargetGroupIndex: progression.currentTargetGroupIndex,
     onPositionUpdate: setCurrentPosition,
     onIndexUpdate: setCurrentIndex,
     onRemainingUpdate: useCallback((d: number, t: number) => {
@@ -336,30 +361,44 @@ export default function TripMapScreen() {
 
           <ScheduledDeliveriesPanel scheduledDeliveries={scheduledDeliveries} />
 
-          <CenterLocationButton
-            currentPosition={currentPosition}
-            onCenter={() => {
-              if (!currentPosition) return;
-              sendToMap({
-                type: "SET_VIEW",
-                latitude: currentPosition.latitude,
-                longitude: currentPosition.longitude,
-                zoom: 16,
-              });
-            }}
-          />
-
           <RealtimeStatusIndicator />
 
-          <Pressable
-            style={styles.refreshAssignmentsButton}
-            onPress={handleRefreshRoute}
-            disabled={!currentPosition || tripLoading}
-          >
-            <Text style={styles.refreshAssignmentsButtonText}>🔄</Text>
-          </Pressable>
+          {/* Permanentes primero, opciones después */}
+          <FabMenu accessibilityLabel="Opciones del mapa">
+            {(close) => (
+              <>
+                <CenterLocationButton
+                  currentPosition={currentPosition}
+                  onCenter={() => {
+                    if (!currentPosition) return;
+                    sendToMap({
+                      type: "SET_VIEW",
+                      latitude: currentPosition.latitude,
+                      longitude: currentPosition.longitude,
+                      zoom: 16,
+                      follow: true,
+                    });
+                    close();
+                  }}
+                />
 
-          {__DEV__ && <ManualLocationControls sendToMap={sendToMap} />}
+                <Pressable
+                  style={styles.fabMenuItem}
+                  onPress={() => {
+                    handleRefreshRoute();
+                    close();
+                  }}
+                  disabled={!currentPosition || tripLoading}
+                  accessibilityRole="button"
+                  accessibilityLabel="Actualizar ruta"
+                >
+                  <Ionicons name="refresh" size={22} color={CustomColors.textDark} />
+                </Pressable>
+
+                {__DEV__ && <ManualLocationControls sendToMap={sendToMap} />}
+              </>
+            )}
+          </FabMenu>
 
           <ElementsBottomSheet ref={bottomSheetRef} />
           <Pressable style={fabStyles.fab} onPress={handleOpenSheet}>
@@ -386,48 +425,100 @@ export default function TripMapScreen() {
     : null;
   const hasAssignments = tripDeliveries.length > 0;
 
+  // ===== Layout compacto para la ventana flotante (PiP) =====
+  // En PiP la ventana (240×360dp) se usa para vigilar el mapa en vivo: se
+  // muestra SOLO el mapa + el indicador de conexión con el servidor (wifi).
+  // Nada más: sin banner, paneles, FABs, controles ni modales (la ventana
+  // además no recibe toques; el sistema provee expandir/cerrar). Los tabs
+  // también se ocultan — ver app/(tabs)/_layout.tsx.
+  //
+  // IMPORTANTE: la raíz del árbol (SafeAreaView > View > TripMapView) debe ser
+  // idéntica a la del layout completo. Si cambia el tipo del nodo raíz, React
+  // desmonta el WebView y Leaflet pierde ruta/marcadores justo al minimizar.
   return (
     <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
       <View style={styles.container}>
         <TripMapView webViewRef={webViewRef} onMessage={handleWebViewMessage} />
 
+        {isInPipMode ? (
+          <RealtimeStatusIndicator />
+        ) : (
+          <>
         <ScheduledDeliveriesPanel scheduledDeliveries={scheduledDeliveries} />
-
-        <CenterLocationButton
-          currentPosition={currentPosition}
-          onCenter={() => {
-            if (!currentPosition) return;
-            sendToMap({
-              type: "SET_VIEW",
-              latitude: currentPosition.latitude,
-              longitude: currentPosition.longitude,
-              zoom: 16,
-            });
-          }}
-        />
-
-        {__DEV__ && routeCoordinates.length > 0 && (
-          <SimulationControls
-            isManualSimulation={isManualSimulation}
-            onToggle={() => setIsManualSimulation(!isManualSimulation)}
-          />
-        )}
-
-        {__DEV__ && <ManualLocationControls sendToMap={sendToMap} />}
 
         <RealtimeStatusIndicator />
 
-        <Pressable
-          style={styles.refreshAssignmentsButton}
-          onPress={handleRefreshRoute}
-          disabled={!currentPosition || tripLoading}
-        >
-          <Text style={styles.refreshAssignmentsButtonText}>🔄</Text>
-        </Pressable>
+        {/* Botones de la esquina superior derecha, colapsados en un FAB.
+            Orden: primero los permanentes, después las opciones. */}
+        <FabMenu accessibilityLabel="Opciones del mapa">
+          {(close) => (
+            <>
+              {/* ── Permanentes ─────────────────────────────── */}
+              <CenterLocationButton
+                currentPosition={currentPosition}
+                onCenter={() => {
+                  if (!currentPosition) return;
+                  sendToMap({
+                    type: "SET_VIEW",
+                    latitude: currentPosition.latitude,
+                    longitude: currentPosition.longitude,
+                    zoom: 16,
+                    follow: true,
+                  });
+                  close();
+                }}
+              />
 
-        <View style={styles.controlsContainer}>
-          <MapControls
+              <Pressable
+                style={styles.fabMenuItem}
+                onPress={() => {
+                  handleRefreshRoute();
+                  close();
+                }}
+                disabled={!currentPosition || tripLoading}
+                accessibilityRole="button"
+                accessibilityLabel="Actualizar ruta"
+              >
+                <Ionicons name="refresh" size={22} color={CustomColors.textDark} />
+              </Pressable>
+
+              {/* Minimizar a ventana flotante (PiP). Visible solo con viaje
+                  activo: el propio módulo es no-op si el dispositivo no
+                  soporta PiP. */}
+              {hasActiveTrip && isPipAvailable && (
+                <Pressable
+                  style={styles.fabMenuItem}
+                  onPress={() => {
+                    minimizeToPip();
+                    close();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Minimizar a ventana flotante"
+                >
+                  <Ionicons name="contract" size={22} color={CustomColors.textDark} />
+                </Pressable>
+              )}
+
+              {/* ── Opciones ────────────────────────────────── */}
+              {__DEV__ && groupedWaypoints.length > 0 && (
+                <SimulationControls
+                  onPress={stepToTargetGroup}
+                  disabled={!canStep}
+                />
+              )}
+
+              {__DEV__ && <ManualLocationControls sendToMap={sendToMap} />}
+            </>
+          )}
+        </FabMenu>
+
+        <View style={styles.stepperContainer}>
+          <TripPhaseStepper
+            currentGroupType={currentGroup?.type}
             currentGroupStatus={currentGroupStatus}
+            isTraveling={isTraveling}
+            currentTargetGroupIndex={progression.currentTargetGroupIndex}
+            totalGroups={groupedWaypoints.length}
             hasAssignments={hasAssignments}
             isDisabled={!currentGroup || !hasAssignments}
             onPress={() => currentGroup && handleProgressGroup(currentGroup.deliveries)}
@@ -473,7 +564,9 @@ export default function TripMapScreen() {
 
         {groupStatusModalParams && (
           <GroupStatusUpdateModal
-            key={groupStatusModalParams.currentStatus}
+            // Remontar por grupo (no solo por estado): si dos grupos tienen el
+            // mismo estado, el modal debe arrancar limpio (nota, foto, código).
+            key={`${groupStatusModalParams.ids.join("-")}:${groupStatusModalParams.currentStatus}`}
             visible={groupStatusModalVisible}
             onClose={() => setGroupStatusModalVisible(false)}
             onSuccess={(newStatus: string, freshDeliveries: DeliveryItemAdapter[]) =>
@@ -486,6 +579,8 @@ export default function TripMapScreen() {
             totalAmount={groupStatusModalParams.totalAmount}
           />
         )}
+          </>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -494,8 +589,10 @@ export default function TripMapScreen() {
 const fabStyles = StyleSheet.create({
   fab: {
     position: "absolute",
-    bottom: 220,
-    right: 20,
+    // Justo debajo del botón de wifi (top 16 + 46 de alto + 8 de separación),
+    // alineado con su centro horizontal (wifi left 16 + 46/2 - 56/2 = 11).
+    top: 70,
+    left: 11,
     width: 56,
     height: 56,
     borderRadius: 28,

@@ -11,7 +11,6 @@ import {
   ScrollView,
 } from "react-native";
 import { TimePickerModal } from "react-native-paper-dates";
-import * as Location from "expo-location";
 import { IGpsReading } from "@/interfaces/delivery/delivery";
 import {
   getStatusColor,
@@ -36,6 +35,7 @@ import { NoteInput } from "@/components/status-update/NoteInput";
 import { PaymentControls } from "@/components/status-update/PaymentControls";
 import { StatusList } from "@/components/status-update/StatusList";
 import { useEvidenceFlags } from "@/core/hooks/useEvidenceFlags";
+import { getGpsReadings } from "@/components/status-update/getGpsReadings";
 import { usePaymentMethods } from "@/core/hooks/usePaymentMethods";
 import { useStatusData } from "@/core/hooks/useStatusData";
 import { Capitalize } from "@/utils/capitalize";
@@ -84,6 +84,17 @@ export default function GroupStatusUpdateModal({
   const { deliveries, handleDriversGroupAssigned } = useDelivery();
 
   const isPickupType = assignmentType === AssignmentType.PICKUP;
+
+  // El backend usa `entregado` como estado terminal tanto para entregas como
+  // para recogidas. En una recogida se muestra «Recoger» para que el modal no
+  // diga «Entregado» de forma engañosa; el valor enviado no se toca.
+  const getStatusLabel = useCallback(
+    (title: string) =>
+      isPickupType && title === IDeliveryStatus.DELIVERED
+        ? "Recoger"
+        : Capitalize(title),
+    [isPickupType],
+  );
 
   const [selectedStatus, setSelectedStatusRaw] = useState<string | null>(null);
   const { availableStatuses, loadingStatuses } = useStatusData(currentStatus);
@@ -255,22 +266,24 @@ export default function GroupStatusUpdateModal({
       ];
       let gpsReadings: IGpsReading[] | undefined;
       if (STATUSES_REQUIRING_GPS.includes(selectedStatus as IDeliveryStatus)) {
-        const { status: locStatus } =
-          await Location.requestForegroundPermissionsAsync();
-        if (locStatus === "granted") {
-          const position = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.High,
-          });
-          gpsReadings = [
-            {
-              latitude: position.coords.latitude,
-              longitude: position.coords.longitude,
-              accuracy: position.coords.accuracy ?? 0,
-              timestamp: position.timestamp,
-              speed: position.coords.speed ?? undefined,
-            },
-          ];
+        // El backend exige coordenadas para estos estados y, sobre las que
+        // llegan, ejecuta su antifraude. La cadena garantista nunca lanza
+        // (antes una excepción de GPS abortaba el PATCH y por eso no había
+        // ni request ni logs en el backend): si no hay NINGUNA fuente no se
+        // envía el cambio.
+        const gps = await getGpsReadings();
+        if (gps.unavailable) {
+          Alert.alert(
+            "Ubicación no disponible",
+            "No se pudo obtener tu ubicación GPS. Activa los servicios de ubicación del dispositivo y vuelve a intentarlo.",
+            [{ text: "OK" }],
+          );
+          return;
         }
+        gpsReadings = gps.readings;
+        console.log(
+          `[GroupStatusUpdateModal] gpsReadings=${gps.readings.length} (fuente=${gps.source})`,
+        );
       }
 
       const evidenceUris: string[] = [];
@@ -402,6 +415,7 @@ export default function GroupStatusUpdateModal({
               onSelectStatus={handleSelectStatus}
               loadingStatuses={loadingStatuses}
               styles={styles}
+              getStatusLabel={getStatusLabel}
             />
 
             {isScheduled && (

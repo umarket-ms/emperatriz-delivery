@@ -7,7 +7,16 @@ import { authService } from '@/services/authService';
 import { streamService } from '@/services/eventStreamService';
 import { courierLocationTracking } from '@/services/courierLocationService';
 import { setAuthFailureHandler } from '@/services/api';
-import { getRefreshInProgressFlag, refreshAccessToken } from '@/services/tokenManager';
+import {
+  getRefreshInProgressFlag,
+  isLastRefreshNetworkError,
+  refreshAccessToken,
+} from '@/services/tokenManager';
+import {
+  isNetworkError,
+  logNetworkOnce,
+  shortErrorMessage,
+} from '@/utils/networkDiagnostics';
 
 const SESSION_TIMESTAMP_KEY = 'session_last_login';
 const MAX_SESSION_DURATION_MS = 24 * 60 * 60 * 1000; // 24 horas
@@ -99,7 +108,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Conectar WebSocket al inicio si el usuario ya estaba autenticado
             await streamService.connect();
           } else {
-            // Fallback: intentar fetchWhoami con el access_token actual
+            // ¿Sigue el refresh token? Si no, la sesión es realmente inválida.
+            const { getStoredRefreshToken } = await import('@/services/auth-fetch');
+            const stillHasToken = await getStoredRefreshToken();
+
+            if (!stillHasToken) {
+              console.log('[AuthContext] Refresh token no existe, cerrando sesión');
+              await authService.logout();
+              setIsAuthenticated(false);
+              setUser(null);
+              setCarrier(null);
+              setRoles(null);
+              return;
+            }
+
+            if (isLastRefreshNetworkError()) {
+              // El backend está caído o sin red: fetchWhoami también fallaría y
+              // sólo añadiría ruido. Conservar la sesión y dejar que el próximo
+              // ciclo (EventStream / watchdog) reintente cuando vuelva.
+              logNetworkOnce(
+                'auth.offline',
+                '[AuthContext] Backend no disponible; sesión conservada, se reintentará al reconectar',
+              );
+              streamService.connect().catch(() => {});
+              return;
+            }
+
+            // Fallback normal: el refresh falló por algo que no es de red.
             console.log('[AuthContext] refresh falló, intentando fetchWhoami como fallback');
             const whoami = await authService.fetchWhoami();
 
@@ -110,37 +145,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               setRoles(whoami.data.roles || []);
               await streamService.connect();
             } else {
-              // Check if the refresh token still exists — if so, the failure
-              // was likely a network error, NOT an invalid session.
-              const { getStoredRefreshToken } = await import('@/services/auth-fetch');
-              const stillHasToken = await getStoredRefreshToken();
-
-              if (stillHasToken) {
-                // Token exists but both refresh and whoami failed — likely network issue.
-                // Don't set isAuthenticated without carrier data — let the user retry
-                console.log('[AuthContext] Token existe pero no se pudieron obtener datos del servidor, manteniendo sesión...');
-                // Try to connect WebSocket anyway — it may succeed
-                streamService.connect().catch(() => {});
-              } else {
-                // Token genuinely doesn't exist — must logout
-                console.log('[AuthContext] Refresh token no existe, cerrando sesión');
-                await authService.logout();
-                setIsAuthenticated(false);
-                setUser(null);
-                setCarrier(null);
-                setRoles(null);
-              }
+              // Token existe pero no se pudieron obtener datos del servidor.
+              // No marcar isAuthenticated sin datos del courier: se reintenta.
+              console.warn('[AuthContext] Sin datos del servidor, manteniendo sesión para reintentar');
+              streamService.connect().catch(() => {});
             }
           }
         } else {
           setIsAuthenticated(false);
         }
       } catch (error: any) {
-        console.log('Error checking authentication:', error);
-        setIsAuthenticated(false);
-        setUser(null);
-        setCarrier(null);
-        setRoles(null);
+        if (isNetworkError(error) || isLastRefreshNetworkError()) {
+          // Caída del backend: conservar la sesión, NO forzar re-login.
+          logNetworkOnce(
+            'auth.check-network',
+            `[AuthContext] Backend no disponible al verificar sesión (${shortErrorMessage(error)})`,
+          );
+        } else {
+          console.warn('Error checking authentication:', error?.message || error);
+          setIsAuthenticated(false);
+          setUser(null);
+          setCarrier(null);
+          setRoles(null);
+        }
       } finally {
         if (!cancelled) setIsLoading(false);
       }
