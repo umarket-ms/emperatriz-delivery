@@ -1,5 +1,5 @@
 // ============================================================
-// DESIGN TOKENS — Emperatriz Delivery (Uber-inspired)
+// DESIGN TOKENS - Mundeko Delivery (operación de mensajería)
 // Palette: #111827 (Black) #FFFFFF (White) #E53935 (Red)
 // ============================================================
 

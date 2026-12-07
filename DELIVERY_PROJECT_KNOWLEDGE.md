@@ -32,7 +32,7 @@ La app está estructurada en capas:
 Archivo: `package.json`
 
 - `expo`, `react-native`, `expo-router`
-- `socket.io-client`
+- `expo/fetch` (streaming SSE para el tiempo real — sustituye a `socket.io-client`)
 - `react-native-maps`
 - `expo-location`
 - `expo-image-picker`
@@ -46,7 +46,7 @@ Archivo: `app.json`
 - API URLs en `expo.extra.apiUrl`
 - Socket URL en `expo.extra.socketUrl`
 - permisos Android: ubicación y audio
-- esquema deep link: `tiendasdominicanasdelivery`
+- esquema deep link: `mundekodelivery`
 - intent filters para `geo:` y Google Maps
 
 ## 2.3 Resolución de API base
@@ -344,7 +344,7 @@ Archivo: `services/api.ts`
 
 ### Funciones centrales
 
-- `getBaseUrl()`, `API_URL`, `PRODUCT_IMAGE_URL`
+- `getBaseUrl()`, `API_URL`, `buildFileUrl`
 - `apiRequest<T>()`
 - wrapper `api.get/post/put/patch/delete/postFormData`
 - refresh token automático ante `401` (si hay `refresh_token`)
@@ -443,12 +443,18 @@ Archivo: `services/courierLocationService.ts`
 - `startTracking()` / `stopTracking()`
 - `getTrackingStatus()`
 - `getCurrentLocation()`
+- `getRecentReadings(limit?)` → últimas lecturas como `IGpsReading[]` para
+  `gpsReadings` (buffer circular `recentFixes`, alimentado ANTES del throttle)
 
 ### Detalles
 
 - en dev: 10s y `minDistance = 0`
 - en prod: 15s y `minDistance = 10m`
 - emite por socket: `courier.location.update`
+- el buffer de lecturas se muestrea a ≥10s entre lecturas
+  (`utils/gpsReadings.ts:selectReadings`): con pares más cercanos el antifraude
+  del backend marcaría `gps_jitter_anomaly`/`gps_teleport_detected` en un
+  mensajero en carretera sin que haya fraude
 
 ## 7.8 OSRM
 
@@ -586,6 +592,24 @@ Archivo: `interfaces/delivery/deliveryStatus.ts`
 - reglas evidencia: `hooks/useEvidenceFlags.ts`
 - métodos pago: `hooks/usePaymentMethods.ts` + `services/paymentMethodService.ts`
 
+### GPS obligatorio en «en progreso» / «entregado» / «devuelto»
+
+- modal real: `components/status-update/GroupStatusUpdateModal.tsx:executeUpdate`
+- cadena garantista: `components/status-update/getGpsReadings.ts` →
+  1. `getCurrentPositionAsync` (Balanced, timeout 8s, sin diálogo de ajustes)
+  2. `getLastKnownPositionAsync` (caché del sistema, ≤30 min)
+  3. `lastSentLocation` del tracker (`courierLocationService.getTrackingStatus`)
+  4. **nada ⇒ `unavailable`** ⇒ Alert accionable y el cambio **NO** se envía
+- el backend **rechaza** esos estados sin `gpsReadings`
+  (`locationproxy.CheckGps` en Go ⇒ 400) y analiza las lecturas que llegan
+  (antifraude ⇒ **409 `Location fraud detected`**)
+- utilidades/composición: `utils/gpsReadings.ts`
+  (`toGpsReading` convierte `speed` de **m/s a km/h**, que es la unidad del
+  contrato; sin eso `speed_inconsistency` se disparaba en todo trayecto rápido)
+- ⚠️ Regresión conocida que esto corrige: antes `getCurrentPositionAsync` se
+  llamaba **dentro del mismo `try` del PATCH**; si no había fix, la excepción
+  abortaba el envío y no llegaba **ni una request ni un log al backend**.
+
 ## 12.6 Evidencia fotográfica
 
 - UI: `components/status-update/EvidenceSection.tsx`
@@ -669,7 +693,37 @@ Archivo: `package.json`
 
 ---
 
-## 17) Conclusión
+## 17) Flujo de despliegue (EAS Build + OTA Updates)
+
+Proyecto EAS: `mundeko-delivery` (owner `valentinrod`, projectId en `app.json → extra.eas.projectId`). No hay CI/CD: todo es manual vía scripts npm.
+
+### 17.1 Builds de binario (solo si cambia código nativo o se requiere nueva versión)
+
+- `npm run build:android:preview` → perfil `preview` en `eas.json`: APK de distribución interna (link/QR de descarga para instalar a mano en los dispositivos), **canal `preview`**.
+- `npm run build:android` → perfil `production`: AAB con auto-increment de build number (versión remota), **canal `production`** (Play Store).
+- `eas build:list` / `eas build:view` para revisar builds.
+
+### 17.2 Actualizaciones OTA (cambios solo JS, sin tocar código nativo)
+
+- `npm run update:preview` → `eas update --branch preview` → llega a binarios construidos con canal `preview`.
+- `npm run update` → `eas update --branch production` → llega a binarios construidos con canal `production`.
+
+En el dispositivo, al abrir la app (`core/hooks/useOTAUpdates.ts`, montado en `app/_layout.tsx`):
+
+1. Consulta el endpoint backend `app-version` (`utils/api-endpoints.ts → ApiEndpoints.AppVersion`) y obtiene la `minVersion`.
+2. Si la versión instalada (`Constants.expoConfig.version`) es **menor** que la `minVersion`: muestra `components/ForceUpdateScreen.tsx` e intenta aplicar el update (force update).
+3. Si no: fetch silencioso en background del update disponible y `Updates.reloadAsync()` (`services/otaUpdates.service.ts`).
+
+### 17.3 Reglas y restricciones
+
+- `runtimeVersion.policy = appVersion` (`app.json`): un `eas update` **solo aplica a binarios con la misma versión** (ej. 1.0.0). Si se cambia la versión o se agregan dependencias nativas → hacer **nuevo build + reinstalar** en los dispositivos.
+- `updates.enabled` en `app.json` **debe permanecer `true`**; si se pone `false`, los builds nuevos salen sin expo-updates y el flujo OTA deja de funcionar (histórico: se desactivó temporalmente en commit `5294fc4` y se reactivó).
+- `checkAutomatically: "ON_LOAD"`: la app chequea updates al arrancar; el hook `useOTAUpdates` además fuerza la lógica de versión mínima.
+- El hook es no-op en `__DEV__` (Expo Go / desarrollo).
+
+---
+
+## 18) Conclusión
 
 El proyecto `delivery` tiene una separación funcional bastante clara entre UI, estado, servicios y adaptadores de dominio. Para cambios de negocio, los puntos más sensibles están en:
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { MUNDEKO_PIN_COLORS, mundekoPinHtml } from "../mundekoPin";
 import { Coordinate, WaypointGroup } from "../types";
 
 export interface UseTripRouteSyncParams {
@@ -80,6 +81,18 @@ export function useTripRouteSync(params: UseTripRouteSyncParams): void {
         isFirstInRoute: g.isFirstInRoute,
         isLastInRoute: g.isLastInRoute,
         deliveryId: g.deliveries?.[0]?.id,
+        // Pin Mundeko ámbar con el número de orden dentro (ver mundekoPin.ts).
+        // Se calcula aquí y viaja en el mensaje: el HTML vive en el WebView y no
+        // puede importar módulos de React Native. El badge de grupo solo si hay
+        // más de un envío en el punto (paridad `wp.count > 1`).
+        iconHtml: mundekoPinHtml({
+          ...MUNDEKO_PIN_COLORS.location,
+          label: String(idx + 1),
+          badge: g.count > 1 ? g.count : 0,
+          // Primer y último destino de la ruta: anillo de tinta fino. Siguen
+          // siendo amarillos; el anillo solo los distingue de los intermedios.
+          ring: g.isFirstInRoute || g.isLastInRoute,
+        }),
       };
     });
 

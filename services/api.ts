@@ -7,6 +7,7 @@ import { getStoredRefreshToken } from './auth-fetch';
 import { authStore } from '@/stores/authStore';
 import { ApiEndpoints } from '../utils/api-endpoints';
 import { refreshAccessToken } from './tokenManager';
+import { isNetworkError, logNetworkOnce, shortErrorMessage } from '../utils/networkDiagnostics';
 
 let authFailureHandler: (() => void | Promise<void>) | null = null;
 let isRefreshing = false;
@@ -42,14 +43,27 @@ const getApiBaseUrl = () => {
     return `${baseUrl}/api/v1`;
 };
 
-const getProductImageUrl = () => {
-    const baseUrl = getApiBaseUrl();  
-    return `${baseUrl}/files/product/`;
-};
-
 // URL base para todas las peticiones
 export const API_URL = getApiBaseUrl();
-export const PRODUCT_IMAGE_URL = getProductImageUrl();
+
+/**
+ * Resuelve la URL de un archivo/imagen de producto.
+ *
+ * - Si el valor ya viene como URL absoluta (p. ej. la que resuelve el backend
+ *   vía API_PUBLIC_PREFIX → `https://api.../api/v1/files/proxy?key=...`),
+ *   se usa tal cual (evita el doble prefijo).
+ * - Si viene como key S3 (`files_key`, p. ej. `products/2/xxx.png`), se sirve
+ *   a través del endpoint público `files/proxy` (no requiere auth ni el
+ *   query `enterprise=` que exige el endpoint legacy `files/product/:name`).
+ *
+ * @param value - URL absoluta o key S3 (puede ser null/undefined)
+ * @returns URL completa lista para `<Image source={{ uri }}>` o null
+ */
+export const buildFileUrl = (value?: string | null): string | null => {
+    if (!value) return null;
+    if (/^https?:\/\//.test(value)) return value;
+    return `${API_URL}/files/proxy?key=${encodeURIComponent(value)}`;
+};
 
 /**
  * Construye la URL completa de un endpoint de la API.
@@ -90,6 +104,9 @@ const getAuthOptions = async (options: Record<string, any> = {}): Promise<Reques
     try {
         const accessToken = authStore.getAccessToken();
         const headers: Record<string, string> = {
+            // Las peticiones con FormData no usan defaultOptions, así que sin
+            // esto el backend ve X-App: unknown y pierde el tenant dueño.
+            'X-App': 'delivery',
             ...(options.headers || {}),
         };
 
@@ -274,7 +291,14 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
                     }
                 }
             } catch (refreshError: any) {
-                console.error('[api] Error durante refresh/retry:', refreshError?.message || refreshError);
+                if (isNetworkError(refreshError)) {
+                    logNetworkOnce(
+                        'api.refresh-network',
+                        `[api] Backend no disponible al refrescar (${shortErrorMessage(refreshError)})`,
+                    );
+                } else {
+                    console.error('[api] Error durante refresh/retry:', refreshError?.message || refreshError);
+                }
                 // Only trigger auth failure if the refresh token no longer exists
                 // (network errors during refresh should NOT trigger logout)
                 try {
@@ -338,10 +362,10 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
         return fetchResult;
     } catch (error:any) {
         // Retry on network errors with exponential backoff (max 3 attempts)
-        const isNetworkError = error instanceof TypeError &&
+        const looksLikeNetworkError = error instanceof TypeError &&
             (error.message.includes('Network request failed') || error.message.includes('fetch'));
 
-        if (isNetworkError && !(error as any).__retryCount) {
+        if (looksLikeNetworkError && !(error as any).__retryCount) {
             const maxRetries = 3;
             for (let attempt = 1; attempt <= maxRetries; attempt++) {
                 const delayMs = Math.pow(2, attempt) * 500; // 1s, 2s, 4s
@@ -378,7 +402,14 @@ const apiRequest = async <T>(endpoint: string, options: ApiOptions = {}): Promis
             }
         }
 
-        console.log('API Request Error:', error);
+        if (isNetworkError(error)) {
+            logNetworkOnce(
+                'api.network',
+                `[api] Backend no disponible (${shortErrorMessage(error)})`,
+            );
+        } else {
+            console.warn('API Request Error:', error);
+        }
         return {
             error: `Error de conexión: ${error instanceof Error ? error.message : String(error)}`,
             status: 0,
@@ -454,33 +485,51 @@ export const api = {
 };
 
 // Función para verificar la conectividad con el servidor
-// Nota: No hace solicitud HTTP real, solo verifica que la URL base esté configurada
-// La conectividad real se verifica a través del WebSocket
-export const checkApiConnectivity = async () => {
-    try {
-        // Simplemente verificar que tenemos una URL válida
-        const baseUrl = getBaseUrl();
-        
-        if (!baseUrl || baseUrl === '') {
-            return {
-                success: false,
-                error: 'URL del servidor no configurada'
-            };
-        }
+// Hace una petición real a un endpoint liviano (app-version/delivery).
+// Cualquier respuesta HTTP significa que el servidor está reachable.
+// Solo errores de red o timeout significan desconexión.
+export const checkApiConnectivity = async (timeoutMs: number = 5000) => {
+    const baseUrl = getBaseUrl();
 
-        // Retornar éxito si la URL está configurada
-        // La verificación real de conectividad se hace al intentar login o conectar WebSocket
-        return {
-            success: true,
-            status: 200,
-            message: 'Configuración de servidor correcta'
-        };
-    } catch (error:any) {
-        console.log('API connectivity check error:', error);
+    if (!baseUrl || baseUrl === '') {
         return {
             success: false,
-            error: error instanceof Error ? error.message : 'Error al verificar la conectividad'
+            error: 'URL del servidor no configurada'
         };
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+        const url = getApiUrl(ApiEndpoints.AppVersionDelivery);
+        const response = await fetch(url, {
+            method: 'GET',
+            headers: defaultOptions.headers,
+            signal: controller.signal,
+        });
+
+        // Cualquier respuesta HTTP (incluso 4xx/5xx) indica que el servidor está activo
+        return {
+            success: true,
+            status: response.status,
+            message: 'Servidor reachable'
+        };
+    } catch (error: any) {
+        const isTimeout = error?.name === 'AbortError' || controller.signal.aborted;
+        const errorMessage = isTimeout
+            ? `Timeout tras ${timeoutMs}ms`
+            : error instanceof Error
+                ? error.message
+                : 'Error al verificar la conectividad';
+
+        console.log('API connectivity check error:', errorMessage);
+        return {
+            success: false,
+            error: errorMessage
+        };
+    } finally {
+        clearTimeout(timeoutId);
     }
 };
 

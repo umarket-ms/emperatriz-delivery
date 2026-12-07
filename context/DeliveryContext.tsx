@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { DeliveryItemAdapter } from '@/interfaces/delivery/deliveryAdapters';
 import { getDeliveries } from '@/core/actions/delivery.actions';
 import { useAuth } from '@/context/AuthContext';
-import { socketService, SocketEventType } from '@/services/websocketService';
+import { streamService, StreamEventType } from '@/services/eventStreamService';
 
 interface DeliveryContextType {
     deliveries: DeliveryItemAdapter[];
@@ -10,7 +10,7 @@ interface DeliveryContextType {
     loading: boolean;
     refreshing: boolean;
     error: string | null;
-    fetchDeliveries: (isRefreshing?: boolean) => Promise<void>;
+    fetchDeliveries: (isRefreshing?: boolean) => Promise<DeliveryItemAdapter[]>;
     onRefresh: () => void;
     handleDeliveryUpdated: (data: DeliveryItemAdapter) => void;
     handleDeliveryAssigned: (data: DeliveryItemAdapter) => void;
@@ -69,7 +69,7 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
         init();
     }, [isAuthenticated, isLoading]);
 
-    const fetchDeliveries = async (isRefreshing = false) => {
+    const fetchDeliveries = async (isRefreshing = false): Promise<DeliveryItemAdapter[]> => {
         if (!isRefreshing) {
             setLoading(true);
         }
@@ -80,10 +80,12 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
 
             setAllDeliveries(deliveriesData);
             setDeliveries(deliveriesData);
+            return deliveriesData;
         } catch (err: any) {
             const errorMessage = err instanceof Error ? err.message : 'Error desconocido';
             setError(errorMessage);
             console.log('Error al cargar entregas 2:', err);
+            return [];
         } finally {
             setLoading(false);
             setRefreshing(false);
@@ -108,10 +110,11 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
         fetchDeliveries();
     };
 
-    const handleDriversGroupAssigned = (data: DeliveryItemAdapter[]) => {
-        // Reemplazar toda la lista con la recibida (ya viene completa y ordenada desde el backend)
-        setDeliveries(data);
-        setAllDeliveries(data);
+    const handleDriversGroupAssigned = (_data: DeliveryItemAdapter[]) => {
+        // El evento SSE puede llegar con datos parciales (p. ej. sin coordenadas
+        // de nominatim). Recargar desde la API garantiza la lista completa y
+        // ordenada que RouteContext necesita para calcular la ruta óptima.
+        fetchDeliveries();
     };
 
     const handleDeliveryReordered = (_data: DeliveryItemAdapter) => {
@@ -156,16 +159,16 @@ export const DeliveryProvider: React.FC<DeliveryProviderProps> = ({ children }) 
         handleDeliveryReorderedRef.current(data);
       };
 
-      socketService.on(SocketEventType.DRIVER_ASSIGNED, onDriverAssigned);
-      socketService.on(SocketEventType.DRIVERS_GROUP_ASSIGNED, onDriversGroupAssigned);
-      socketService.on(SocketEventType.DELIVERY_UPDATED, onDeliveryUpdated);
-      socketService.on(SocketEventType.DELIVERY_REORDERED, onDeliveryReordered);
+      streamService.on(StreamEventType.DRIVER_ASSIGNED, onDriverAssigned);
+      streamService.on(StreamEventType.DRIVERS_GROUP_ASSIGNED, onDriversGroupAssigned);
+      streamService.on(StreamEventType.DELIVERY_UPDATED, onDeliveryUpdated);
+      streamService.on(StreamEventType.DELIVERY_REORDERED, onDeliveryReordered);
 
       return () => {
-        socketService.off(SocketEventType.DRIVER_ASSIGNED, onDriverAssigned);
-        socketService.off(SocketEventType.DRIVERS_GROUP_ASSIGNED, onDriversGroupAssigned);
-        socketService.off(SocketEventType.DELIVERY_UPDATED, onDeliveryUpdated);
-        socketService.off(SocketEventType.DELIVERY_REORDERED, onDeliveryReordered);
+        streamService.off(StreamEventType.DRIVER_ASSIGNED, onDriverAssigned);
+        streamService.off(StreamEventType.DRIVERS_GROUP_ASSIGNED, onDriversGroupAssigned);
+        streamService.off(StreamEventType.DELIVERY_UPDATED, onDeliveryUpdated);
+        streamService.off(StreamEventType.DELIVERY_REORDERED, onDeliveryReordered);
       };
     }, []);
 

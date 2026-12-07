@@ -14,27 +14,47 @@ export function useTripDerivedData(
   tripDeliveries: any[],
 ): TripDerivedDataResult {
   const groupedWaypoints = useMemo(() => {
-    if (!tripData || !tripData.trips || tripData.trips.length === 0) return [];
-    if (!tripData.waypoints || tripData.waypoints.length === 0) return [];
+    const waypointsData: WaypointWithDelivery[] = [];
 
-    const waypointsData: WaypointWithDelivery[] = tripData.waypoints
-      .flatMap((wp: any, idx: number): WaypointWithDelivery[] => {
-        if (!wp) return [];
-        if (!wp.location || wp.location.length < 2) return [];
+    const hasOptimizedRoute =
+      !!tripData?.trips?.length && Array.isArray(tripData?.waypoints) && tripData.waypoints.length > 0;
+
+    if (hasOptimizedRoute) {
+      tripData.waypoints.forEach((wp: any) => {
+        if (!wp || !wp.location || wp.location.length < 2) return;
         const delivery =
           wp.assignmentId != null
             ? tripDeliveries.find((d) => d.id === String(wp.assignmentId))
             : tripDeliveries[wp.waypoint_index];
-        if (!delivery) return [];
-        return [{
+        if (!delivery) return;
+        waypointsData.push({
           coordinate: {
             latitude: wp.location[1],
             longitude: wp.location[0],
           },
           delivery,
           index: wp.waypoint_index,
-        }];
+        });
       });
+    }
+
+    // Si la ruta optimizada no llegó (geometry/waypoints incompletos), seguimos
+    // mostrando las entregas activas: un grupo por punto con coordenadas. Así
+    // el stepper no queda desactivado por falta de tripData.
+    if (waypointsData.length === 0 && Array.isArray(tripDeliveries)) {
+      tripDeliveries.forEach((delivery, index) => {
+        if (!delivery) return;
+        const isDelivery = delivery.type === 'DELIVERY';
+        const lat = isDelivery ? delivery.destinyNominatimLat : delivery.originNominatimLat;
+        const lng = isDelivery ? delivery.destinyNominatimLng : delivery.originNominatimLng;
+        if (lat == null || lng == null) return;
+        waypointsData.push({
+          coordinate: { latitude: lat, longitude: lng },
+          delivery,
+          index,
+        });
+      });
+    }
 
     return groupWaypointsByCoordinates(waypointsData);
   }, [tripData, tripDeliveries]);

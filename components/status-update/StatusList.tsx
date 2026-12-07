@@ -12,6 +12,10 @@ type Props = {
   onSelectStatus: (title: string) => void;
   loadingStatuses: boolean;
   styles: any;
+  /** Solo cambia el texto mostrado; el valor seleccionado sigue siendo el
+   * título del backend (p. ej. `entregado` se muestra como «Recoger» en una
+   * recogida, pero se envía `entregado`). */
+  getStatusLabel?: (title: string) => string;
 };
 
 export function StatusList({
@@ -20,6 +24,7 @@ export function StatusList({
   onSelectStatus,
   loadingStatuses,
   styles,
+  getStatusLabel = (title) => Capitalize(title),
 }: Props) {
   if (loadingStatuses) {
     return (
@@ -74,7 +79,7 @@ export function StatusList({
                 { color: isSelected ? statusColor : CustomColors.textLight },
               ]}
             >
-              {Capitalize(item.title)}
+              {getStatusLabel(item.title)}
             </Text>
             <View style={[styles.statusIndicator, { backgroundColor: statusColor }]} />
           </Pressable>
