@@ -15,6 +15,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
+    "web:https": "expo start --web --host 127.0.0.1 --port 8082",
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
